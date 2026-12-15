@@ -2,6 +2,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { getPillsHub } from "./client/hub";
 import { installComposerPillController } from "./client/pill-controller";
 import { PillsSettingsScreen } from "./client/settings-screen";
+import { PILLS_ICON_SVG, PILLS_SCREEN_ID, PillsSidebarItem } from "./client/sidebar-item";
 import { createPillsStore } from "./client/store";
 import { installWebPillSync } from "./client/web";
 import { getListingAssetsRpc } from "./shared/contracts";
@@ -27,10 +28,26 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(installWebPillSync(store));
 
   cleanups.push(
-    client.addSettingsScreen({
-      id: "pills",
+    client.addScreen({
+      id: PILLS_SCREEN_ID,
       title: "Pills",
-      icon: "SlidersHorizontal",
+      Component: PillsSettingsScreen,
+    }),
+  );
+
+  cleanups.push(
+    client.addSidebarHeaderItem({
+      id: PILLS_SCREEN_ID,
+      title: "Pills",
+      Component: PillsSidebarItem,
+    }),
+  );
+
+  cleanups.push(
+    client.addSettingsScreen({
+      id: PILLS_SCREEN_ID,
+      title: "Pills",
+      icon: { svg: PILLS_ICON_SVG },
       Component: PillsSettingsScreen,
     }),
   );
@@ -39,11 +56,11 @@ export default function contribute(client: PluginClientContext) {
     client.addCommandCenterItem({
       id: "pills-settings",
       title: "Pills: Manage composer pills",
-      icon: "SlidersHorizontal",
+      icon: { svg: PILLS_ICON_SVG },
       keywords: ["pills", "composer", "hide", "order", "reorder", "toolbar"],
       context: "global",
-      onSelect({ openSettings }) {
-        openSettings("pills");
+      onSelect({ openScreen }) {
+        openScreen({ screenId: PILLS_SCREEN_ID });
       },
     }),
   );
@@ -54,8 +71,8 @@ export default function contribute(client: PluginClientContext) {
       description: "Open Pills settings to hide or reorder composer pills",
       argumentHint: "",
       context: "agent",
-      onSubmit({ openSettings }) {
-        openSettings("pills");
+      onSubmit({ openScreen }) {
+        openScreen({ screenId: PILLS_SCREEN_ID });
       },
     }),
   );

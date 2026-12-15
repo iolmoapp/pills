@@ -12,7 +12,7 @@ Show, hide, and reorder composer pills across every [Paseo](https://paseo.sh) pl
 - **Optional opt-in mode for new plugins:** Enable **Hide newly discovered plugin pills** to automatically keep new plugin pills out of your composer bar until you turn them on.
 - **Live host sync across devices:** Stores your catalog, visibility toggles, and order in host-scoped Paseo settings (`~/.paseo/plugin-settings/pills/pills.json`) and pushes updates live across Desktop, Web, iOS, and Android.
 - **Coexists safely with other plugins:** Chains cleanly alongside Forkly, MCPsly, SKILLsly, Better Paseo, Turn Speed, Live View, and any other installed plugin; clean up stale entries from uninstalled plugins in one click.
-- **Slash command & Command Center:** Run `/pills` in any chat or open **Pills: Manage composer pills** from `Cmd+K` / `Ctrl+K`.
+- **One-tap sidebar shortcut, slash command & Command Center:** Open **Pills** directly from the top-left sidebar header on Desktop, Web, iOS, and Android, from **Settings → Plugins → Pills**, via `/pills`, or from `Cmd+K` / `Ctrl+K`.
 
 ![Auto-Discovery and Unified Ordering](assets/settings.png)
 

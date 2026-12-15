@@ -1,4 +1,4 @@
-import { type PluginSurfaceProps, useRpc } from "@getpaseo/plugin/client";
+import { type PluginHostProps, useRpc } from "@getpaseo/plugin/client";
 import {
   Icon,
   Markdown,
@@ -43,7 +43,9 @@ function shortPillIdentifier(id: string): string {
   return id;
 }
 
-export function PillsSettingsScreen(props: PluginSurfaceProps) {
+type PillsScreenProps = Pick<PluginHostProps, "theme" | "layout">;
+
+export function PillsSettingsScreen(props: PillsScreenProps) {
   const store = useSyncExternalStore(
     subscribeActivePillsStore,
     getActivePillsStore,
@@ -73,7 +75,7 @@ function PillsSettingsBody({
   theme,
   layout,
   store,
-}: PluginSurfaceProps & { store: PillsStore }) {
+}: PillsScreenProps & { store: PillsStore }) {
   const snap = usePillsStore(store);
   const fetchAssets = useRpc(getListingAssetsRpc);
   const toast = useToast();

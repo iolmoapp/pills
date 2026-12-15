@@ -12,7 +12,7 @@ Once discovered, each pill stays saved in **Settings → Plugins → Pills** so 
 
 ## Instant updates and controls
 
-Open **Settings → Plugins → Pills**, press `Cmd+K` / `Ctrl+K` and run **Pills: Manage composer pills**, or type `/pills` in any chat:
+Open **Pills** directly from the top-left sidebar header (can be shown or hidden under **Settings → Sidebar**), open **Settings → Plugins → Pills**, press `Cmd+K` / `Ctrl+K` and run **Pills: Manage composer pills**, or type `/pills` in any chat:
 
 - Toggle any pill on or off and move pills up or down in the unified left-to-right order; changes apply immediately across open tabs and sync live to other connected clients of the same host.
 - Filter the list by **All**, **Plugins**, or **Built-in**, or use **Show all** and **Reset order** to restore defaults in one tap.
