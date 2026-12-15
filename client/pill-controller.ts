@@ -1,0 +1,665 @@
+import {
+  cloneElement,
+  createContext,
+  isValidElement,
+  useContext,
+  useEffect,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react";
+import * as jsxRuntimeNs from "react/jsx-runtime";
+import {
+  type KnownPill,
+  isPillHidden,
+  sortByPillOrder,
+} from "../shared/contracts";
+import { getPillsHub } from "./hub";
+import type { PillsStore, PillsStoreSnapshot } from "./store";
+
+type JsxFn = (type: unknown, props: Record<string, unknown>, key?: unknown) => unknown;
+
+interface MutableJsxRuntime {
+  jsx: JsxFn;
+  jsxs: JsxFn;
+  [key: symbol]: unknown;
+}
+
+interface PatchedRuntimeState {
+  origJsx: JsxFn;
+  origJsxs: JsxFn;
+  wrappedJsx: JsxFn;
+  wrappedJsxs: JsxFn;
+  refCount: number;
+}
+
+interface DiscoveredEntry {
+  id: string;
+  pill: KnownPill | null;
+  element: ReactElement;
+}
+
+type TrackMode = "full" | "items" | "buttons" | "builtins";
+
+const PATCH_STATE_KEY = Symbol.for("pills.composerPillsPatch.v3");
+const InsidePillsTrackCtx = createContext(false);
+const InsideFallbackPillCtx = createContext(false);
+const patchedTrackViews = new WeakSet<ReactElement>();
+
+function isPillsLocalPluginTileProps(props: Record<string, unknown>): boolean {
+  if (props.name !== "Pills" || props.icon) return false;
+  if (props.size !== undefined && props.size !== "lg" && props.size !== "md") return false;
+  for (const key of Object.keys(props)) {
+    if (key !== "name" && key !== "size" && key !== "icon" && key !== "key") return false;
+  }
+  return true;
+}
+
+let expandingInsideController = false;
+
+const INACTIVE_SNAPSHOT: PillsStoreSnapshot = {
+  active: false,
+  loaded: false,
+  saving: false,
+  error: null,
+  config: {
+    enabled: false,
+    hideNewByDefault: false,
+    order: [],
+    hiddenIds: [],
+    knownPills: [],
+  },
+  liveSeenIds: new Set<string>(),
+};
+
+function resolveMutableJsxRuntime(): MutableJsxRuntime | null {
+  const candidates: MutableJsxRuntime[] = [];
+  let cur: unknown = jsxRuntimeNs;
+  for (let depth = 0; depth < 5 && cur && typeof cur === "object"; depth += 1) {
+    const obj = cur as MutableJsxRuntime & { default?: unknown };
+    if (typeof obj.jsx === "function" && typeof obj.jsxs === "function") {
+      candidates.push(obj);
+    }
+    if (obj.default && obj.default !== cur) {
+      cur = obj.default;
+    } else {
+      break;
+    }
+  }
+  // Patch the deepest real module.exports rather than an ESM interop wrapper.
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const candidate = candidates[i]!;
+    const jsxDesc = Object.getOwnPropertyDescriptor(candidate, "jsx");
+    const jsxsDesc = Object.getOwnPropertyDescriptor(candidate, "jsxs");
+    if (
+      jsxDesc &&
+      jsxsDesc &&
+      (jsxDesc.writable || jsxDesc.configurable) &&
+      (jsxsDesc.writable || jsxsDesc.configurable)
+    ) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
+
+function resolvePluginItemTitle(
+  plugin: Record<string, unknown>,
+  item: Record<string, unknown>,
+): string {
+  const rawTitle = item.title;
+  try {
+    const i18n = asRecord(plugin.i18n);
+    if (typeof i18n?.resolve === "function") {
+      const resolved = (i18n.resolve as (text: unknown, locale?: unknown) => unknown)(
+        rawTitle,
+        plugin.locale,
+      );
+      if (typeof resolved === "string" && resolved.trim()) return resolved.trim();
+    }
+  } catch {
+    // Fall back to raw title or item id.
+  }
+  if (typeof rawTitle === "string" && rawTitle.trim()) return rawTitle.trim();
+  return String(item.id ?? "Pill");
+}
+
+function isPluginComposerPillItemsElement(el: ReactElement): boolean {
+  if (typeof el.type !== "function") return false;
+  const p = asRecord(el.props);
+  return Boolean(
+    p &&
+      typeof p.serverId === "string" &&
+      typeof p.workspaceId === "string" &&
+      typeof p.agentId === "string" &&
+      "fallbackAnchorRef" in p,
+  );
+}
+
+function isPluginComposerPillsElement(el: ReactElement): boolean {
+  if (typeof el.type !== "function") return false;
+  const p = asRecord(el.props);
+  return Boolean(
+    p &&
+      typeof p.serverId === "string" &&
+      typeof p.workspaceId === "string" &&
+      typeof p.agentId === "string" &&
+      typeof p.compact === "boolean",
+  );
+}
+
+function describeDeclarativePillProps(
+  props: Record<string, unknown>,
+): { pill: KnownPill; serverId?: string } | null {
+  const plugin = asRecord(props.plugin);
+  const item = asRecord(props.item);
+  if (!plugin || !item) return null;
+  if (typeof plugin.id !== "string" || typeof item.id !== "string") return null;
+  if (!("fallbackAnchorRef" in props) || typeof props.agentId !== "string") return null;
+  const id = `plugin:${plugin.id}/${item.id}`;
+  const label = resolvePluginItemTitle(plugin, item);
+  getPillsHub().recordLiveTitle(label, id);
+  return {
+    pill: {
+      id,
+      label,
+      source: plugin.id,
+      kind: "plugin",
+    },
+    serverId: typeof plugin.serverId === "string" ? plugin.serverId : undefined,
+  };
+}
+
+function describeImperativePillProps(
+  props: Record<string, unknown>,
+): { pill: KnownPill; serverId?: string } | null {
+  const entry = asRecord(props.entry);
+  if (!entry || entry.placement !== "composer") return null;
+  const installation = asRecord(entry.installation);
+  const button = asRecord(entry.button);
+  if (!installation || typeof installation.id !== "string" || typeof entry.id !== "string") {
+    return null;
+  }
+  const id = `plugin-btn:${installation.id}/${entry.id}`;
+  const title = typeof button?.title === "string" && button.title.trim() ? button.title.trim() : "";
+  const label = typeof button?.label === "string" && button.label.trim() ? button.label.trim() : "";
+  if (title) getPillsHub().recordLiveTitle(title, id);
+  return {
+    pill: {
+      id,
+      label: title || label || entry.id,
+      source: installation.id,
+      kind: "plugin",
+    },
+    serverId: typeof installation.serverId === "string" ? installation.serverId : undefined,
+  };
+}
+
+function describeBuiltinProps(p: Record<string, unknown>): KnownPill | null {
+  if ("model" in p && "summary" in p && "bucket" in p) {
+    return { id: "builtin:background-work", label: "Background work", source: "Paseo", kind: "builtin" };
+  }
+  if (
+    typeof p.serverId === "string" &&
+    typeof p.agentId === "string" &&
+    !("workspaceId" in p) &&
+    !("parentAgentId" in p)
+  ) {
+    return { id: "builtin:heartbeats", label: "Heartbeats", source: "Paseo", kind: "builtin" };
+  }
+  if (typeof p.serverId === "string" && typeof p.parentAgentId === "string") {
+    return { id: "builtin:parent-agent", label: "Parent agent", source: "Paseo", kind: "builtin" };
+  }
+  if ("tasks" in p && !("serverId" in p)) {
+    return { id: "builtin:tasks", label: "Tasks", source: "Paseo", kind: "builtin" };
+  }
+  if (Array.isArray(p.rows) && typeof p.onOpenSubagent === "function") {
+    return { id: "builtin:subagents", label: "Subagents", source: "Paseo", kind: "builtin" };
+  }
+  if (
+    typeof p.serverId === "string" &&
+    typeof p.workspaceId === "string" &&
+    typeof p.onPress === "function" &&
+    !("agentId" in p)
+  ) {
+    return { id: "builtin:diff", label: "Changes", source: "Paseo", kind: "builtin" };
+  }
+  return null;
+}
+
+function describeBuiltinElement(el: ReactElement, fallbackIndex: number): KnownPill {
+  const p = asRecord(el.props);
+  const known = p ? describeBuiltinProps(p) : null;
+  if (known) return known;
+  return {
+    id: `builtin:other-${fallbackIndex}`,
+    label: `Track item ${fallbackIndex + 1}`,
+    source: "Paseo",
+    kind: "builtin",
+  };
+}
+
+function flattenElements(children: unknown): ReactElement[] {
+  const out: ReactElement[] = [];
+  const visit = (node: unknown) => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (isValidElement(node)) {
+      out.push(node);
+    }
+  };
+  visit(children);
+  return out;
+}
+
+function inferServerId(elements: readonly ReactElement[]): string | undefined {
+  for (const el of elements) {
+    const p = asRecord(el.props);
+    if (typeof p?.serverId === "string" && p.serverId) return p.serverId;
+  }
+  return undefined;
+}
+
+function expandPluginChild(el: ReactElement): ReactElement[] {
+  const fn = el.type as (props: Record<string, unknown>) => unknown;
+  expandingInsideController = true;
+  try {
+    return flattenElements(fn((el.props as Record<string, unknown>) ?? {}));
+  } finally {
+    expandingInsideController = false;
+  }
+}
+
+function analyzeTrackChildren(rawChildren: unknown): {
+  elements: ReactElement[];
+  pluginItemsEl: ReactElement | null;
+  pluginPillsEl: ReactElement | null;
+  mode: TrackMode;
+  serverId: string | undefined;
+} {
+  const elements = flattenElements(rawChildren);
+  let pluginItemsEl: ReactElement | null = null;
+  let pluginPillsEl: ReactElement | null = null;
+
+  for (const el of elements) {
+    if (!pluginItemsEl && isPluginComposerPillItemsElement(el)) {
+      pluginItemsEl = el;
+    } else if (!pluginPillsEl && isPluginComposerPillsElement(el)) {
+      pluginPillsEl = el;
+    }
+  }
+
+  const mode: TrackMode =
+    pluginItemsEl && pluginPillsEl
+      ? "full"
+      : pluginItemsEl
+        ? "items"
+        : pluginPillsEl
+          ? "buttons"
+          : "builtins";
+
+  return {
+    elements,
+    pluginItemsEl,
+    pluginPillsEl,
+    mode,
+    serverId: inferServerId(elements),
+  };
+}
+
+function buildUnifiedEntries(
+  elements: readonly ReactElement[],
+  pluginItemsEl: ReactElement | null,
+  pluginPillsEl: ReactElement | null,
+  expandedItems: readonly ReactElement[],
+  expandedButtons: readonly ReactElement[],
+): DiscoveredEntry[] {
+  const unified: DiscoveredEntry[] = [];
+  let unknownIndex = 0;
+
+  for (const el of elements) {
+    if (el === pluginItemsEl) {
+      for (const itemEl of expandedItems) {
+        const props = asRecord(itemEl.props);
+        const info = props ? describeDeclarativePillProps(props) : null;
+        if (info) {
+          unified.push({ id: info.pill.id, pill: info.pill, element: itemEl });
+        } else {
+          const fallbackId = `plugin:unknown-item-${unknownIndex++}`;
+          unified.push({ id: fallbackId, pill: null, element: itemEl });
+        }
+      }
+      continue;
+    }
+
+    if (el === pluginPillsEl) {
+      for (const btnEl of expandedButtons) {
+        const props = asRecord(btnEl.props);
+        const info = props ? describeImperativePillProps(props) : null;
+        if (info) {
+          unified.push({ id: info.pill.id, pill: info.pill, element: btnEl });
+        } else {
+          const fallbackId = `plugin-btn:unknown-${unknownIndex++}`;
+          unified.push({ id: fallbackId, pill: null, element: btnEl });
+        }
+      }
+      continue;
+    }
+
+    const builtin = describeBuiltinElement(el, unknownIndex);
+    const id = builtin.id;
+    if (id.startsWith("builtin:other-")) unknownIndex += 1;
+    // Built-in elements arrive from a static array without explicit keys; assign stable keys so reordering preserves state.
+    const keyed = el.key != null ? el : cloneElement(el, { key: `pills-slot:${id}` });
+    unified.push({ id, pill: builtin, element: keyed });
+  }
+
+  return unified;
+}
+
+function createControllerComponents(origJsx: JsxFn) {
+  function useHubStoreSnapshot(serverId: string | undefined): {
+    store: PillsStore | null;
+    snap: PillsStoreSnapshot;
+  } {
+    const hub = getPillsHub();
+    const getSnapshot = () => hub.pickStore(serverId)?.getSnapshot() ?? INACTIVE_SNAPSHOT;
+    const snap = useSyncExternalStore(hub.subscribe, getSnapshot, getSnapshot);
+    const store = hub.pickStore(serverId);
+    return { store, snap };
+  }
+
+  function useReportEntries(store: PillsStore | null, entries: readonly DiscoveredEntry[]) {
+    const signature = entries
+      .map((entry) => (entry.pill ? `${entry.pill.id}\u0000${entry.pill.label}` : ""))
+      .filter(Boolean)
+      .join("\u0001");
+
+    useEffect(() => {
+      if (!store) return;
+      const pills: KnownPill[] = [];
+      for (const entry of entries) {
+        if (entry.pill && !entry.pill.id.startsWith("builtin:other-")) {
+          pills.push(entry.pill);
+        }
+      }
+      if (pills.length > 0) {
+        store.reportDiscovered(pills);
+      }
+    }, [store, signature]);
+  }
+
+  function renderUnified(
+    store: PillsStore | null,
+    snap: PillsStoreSnapshot,
+    entries: readonly DiscoveredEntry[],
+  ) {
+    if (!store || !snap.active || !snap.config.enabled) {
+      return origJsx(InsidePillsTrackCtx.Provider, {
+        value: true,
+        children: entries.map((entry) => entry.element),
+      });
+    }
+
+    const visible = entries.filter((entry) => !isPillHidden(entry.id, snap.config));
+    const ordered = sortByPillOrder(visible, snap.config);
+    return origJsx(InsidePillsTrackCtx.Provider, {
+      value: true,
+      children: ordered.map((entry) => entry.element),
+    });
+  }
+
+  interface TrackProps {
+    rawChildren: unknown;
+  }
+
+  // Separate components per mode keep hook counts strictly invariant across renders.
+  function PillsFullTrack({ rawChildren }: TrackProps) {
+    const { elements, pluginItemsEl, pluginPillsEl, serverId } = analyzeTrackChildren(rawChildren);
+    const { store, snap } = useHubStoreSnapshot(serverId);
+    const expandedItems = expandPluginChild(pluginItemsEl!);
+    const expandedButtons = expandPluginChild(pluginPillsEl!);
+    const entries = buildUnifiedEntries(
+      elements,
+      pluginItemsEl,
+      pluginPillsEl,
+      expandedItems,
+      expandedButtons,
+    );
+    useReportEntries(store, entries);
+    return renderUnified(store, snap, entries);
+  }
+
+  function PillsItemsTrack({ rawChildren }: TrackProps) {
+    const { elements, pluginItemsEl, serverId } = analyzeTrackChildren(rawChildren);
+    const { store, snap } = useHubStoreSnapshot(serverId);
+    const expandedItems = expandPluginChild(pluginItemsEl!);
+    const entries = buildUnifiedEntries(elements, pluginItemsEl, null, expandedItems, []);
+    useReportEntries(store, entries);
+    return renderUnified(store, snap, entries);
+  }
+
+  function PillsButtonsTrack({ rawChildren }: TrackProps) {
+    const { elements, pluginPillsEl, serverId } = analyzeTrackChildren(rawChildren);
+    const { store, snap } = useHubStoreSnapshot(serverId);
+    const expandedButtons = expandPluginChild(pluginPillsEl!);
+    const entries = buildUnifiedEntries(elements, null, pluginPillsEl, [], expandedButtons);
+    useReportEntries(store, entries);
+    return renderUnified(store, snap, entries);
+  }
+
+  function PillsBuiltinsTrack({ rawChildren }: TrackProps) {
+    const { elements, serverId } = analyzeTrackChildren(rawChildren);
+    const { store, snap } = useHubStoreSnapshot(serverId);
+    const entries = buildUnifiedEntries(elements, null, null, [], []);
+    useReportEntries(store, entries);
+    return renderUnified(store, snap, entries);
+  }
+
+  // Fallback for tabs already mounted before Pills loaded: wraps outermost pill once so hiding works immediately.
+  function PillsFallbackPillWrapper(rawProps: Record<string, unknown>) {
+    const {
+      __pillsOrigType: OrigType,
+      __pillsMeta: meta,
+      __pillsServerId: serverId,
+      ...rest
+    } = rawProps as {
+      __pillsOrigType: unknown;
+      __pillsMeta: KnownPill;
+      __pillsServerId?: string;
+      [key: string]: unknown;
+    };
+    const insideTrack = useContext(InsidePillsTrackCtx);
+    const alreadyWrapped = useContext(InsideFallbackPillCtx);
+    const { store, snap } = useHubStoreSnapshot(serverId);
+
+    useEffect(() => {
+      if (!insideTrack && !alreadyWrapped && store && meta) {
+        store.reportDiscovered([meta]);
+      }
+    }, [insideTrack, alreadyWrapped, store, meta.id, meta.label]);
+
+    if (alreadyWrapped || insideTrack || !store || !snap.active || !snap.config.enabled) {
+      return origJsx(OrigType, rest);
+    }
+    if (isPillHidden(meta.id, snap.config)) {
+      return null;
+    }
+    return origJsx(InsideFallbackPillCtx.Provider, {
+      value: true,
+      children: origJsx(OrigType, rest),
+    });
+  }
+
+  function PillsPluginTileWrapper(rawProps: Record<string, unknown>) {
+    const { __pillsOrigType: OrigType, ...props } = rawProps;
+    const hub = getPillsHub();
+    const iconUri = useSyncExternalStore(
+      hub.subscribe,
+      () => hub.iconUri,
+      () => hub.iconUri,
+    );
+    return origJsx(OrigType, iconUri ? { ...props, icon: iconUri } : props);
+  }
+
+  const controllers = new Set<unknown>([
+    PillsFullTrack,
+    PillsItemsTrack,
+    PillsButtonsTrack,
+    PillsBuiltinsTrack,
+  ]);
+
+  return {
+    byMode: {
+      full: PillsFullTrack,
+      items: PillsItemsTrack,
+      buttons: PillsButtonsTrack,
+      builtins: PillsBuiltinsTrack,
+    } satisfies Record<TrackMode, (props: TrackProps) => unknown>,
+    controllers,
+    PillsFallbackPillWrapper,
+    PillsPluginTileWrapper,
+  };
+}
+
+/**
+ * Intercepts Paseo's ComposerTrackBar via the shared react/jsx-runtime so pill discovery,
+ * visibility filtering, and unified cross-plugin + built-in ordering work on Desktop, Web, iOS, and Android.
+ */
+export function installComposerPillController(): (() => void) | null {
+  const runtime = resolveMutableJsxRuntime();
+  if (!runtime) return null;
+
+  const hub = getPillsHub();
+  let state = runtime[PATCH_STATE_KEY] as PatchedRuntimeState | undefined;
+  if (!state) {
+    const origJsx = runtime.jsx;
+    const origJsxs = runtime.jsxs;
+
+    const nextState: PatchedRuntimeState = {
+      origJsx,
+      origJsxs,
+      wrappedJsx: origJsx,
+      wrappedJsxs: origJsxs,
+      refCount: 0,
+    };
+
+    const { byMode, controllers, PillsFallbackPillWrapper, PillsPluginTileWrapper } =
+      createControllerComponents(origJsx);
+
+    const wrapCall = (orig: JsxFn): JsxFn =>
+      function pillsJsx(type: unknown, props: Record<string, unknown>, key?: unknown): unknown {
+        if (props && typeof props === "object" && hub.stores.size > 0) {
+          const resolvedKey = key !== undefined ? key : props.key;
+
+          // 1. Intercept ComposerTrackBar's ScrollView exactly once (skip inner RN/Reanimated forwards).
+          if (
+            props.testID === "composer-track-scroll" &&
+            isValidElement(props.children) &&
+            !patchedTrackViews.has(props.children)
+          ) {
+            const trackView = props.children;
+            const trackProps = asRecord(trackView.props);
+            if (trackProps && "children" in trackProps) {
+              const innerChild = trackProps.children;
+              const alreadyControlled =
+                isValidElement(innerChild) && controllers.has(innerChild.type);
+              if (!alreadyControlled) {
+                const { mode } = analyzeTrackChildren(innerChild);
+                const Controller = byMode[mode];
+                const controlled = origJsx(
+                  Controller,
+                  { rawChildren: innerChild },
+                  `pills-mode:${mode}`,
+                );
+                const patchedTrackView = cloneElement(trackView, undefined, controlled as never);
+                patchedTrackViews.add(patchedTrackView);
+                return orig(type, { ...props, children: patchedTrackView }, key);
+              }
+            }
+          }
+
+          // 2. Fallback for already-mounted tabs before ComposerTrackBar remounts.
+          if (!expandingInsideController && type !== PillsFallbackPillWrapper) {
+            const declarative = describeDeclarativePillProps(props);
+            if (declarative) {
+              return origJsx(
+                PillsFallbackPillWrapper,
+                {
+                  ...props,
+                  __pillsOrigType: type,
+                  __pillsMeta: declarative.pill,
+                  __pillsServerId: declarative.serverId,
+                },
+                resolvedKey,
+              );
+            }
+
+            const imperative = describeImperativePillProps(props);
+            if (imperative) {
+              return origJsx(
+                PillsFallbackPillWrapper,
+                {
+                  ...props,
+                  __pillsOrigType: type,
+                  __pillsMeta: imperative.pill,
+                  __pillsServerId: imperative.serverId,
+                },
+                resolvedKey,
+              );
+            }
+          }
+
+          // 3. Local PluginTile for Pills in Settings -> Plugins (replaces placeholder "P" with icon.png).
+          if (
+            type !== PillsPluginTileWrapper &&
+            typeof type === "function" &&
+            isPillsLocalPluginTileProps(props)
+          ) {
+            return origJsx(
+              PillsPluginTileWrapper,
+              { ...props, __pillsOrigType: type },
+              resolvedKey,
+            );
+          }
+        }
+        return orig(type, props, key);
+      };
+
+    const wrappedJsx = wrapCall(origJsx);
+    const wrappedJsxs = wrapCall(origJsxs);
+    nextState.wrappedJsx = wrappedJsx;
+    nextState.wrappedJsxs = wrappedJsxs;
+
+    try {
+      runtime.jsx = wrappedJsx;
+      runtime.jsxs = wrappedJsxs;
+      runtime[PATCH_STATE_KEY] = nextState;
+      state = nextState;
+    } catch {
+      runtime.jsx = origJsx;
+      runtime.jsxs = origJsxs;
+      return null;
+    }
+  }
+
+  state.refCount += 1;
+  return () => {
+    state!.refCount = Math.max(0, state!.refCount - 1);
+    if (state!.refCount === 0 && runtime[PATCH_STATE_KEY] === state) {
+      // Only unwrap if no newer plugin patched on top; otherwise keep pass-through chain intact.
+      if (runtime.jsx === state!.wrappedJsx) {
+        runtime.jsx = state!.origJsx;
+      }
+      if (runtime.jsxs === state!.wrappedJsxs) {
+        runtime.jsxs = state!.origJsxs;
+      }
+      delete runtime[PATCH_STATE_KEY];
+    }
+  };
+}

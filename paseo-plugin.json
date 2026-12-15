@@ -1,0 +1,14 @@
+{
+  "id": "pills",
+  "name": "Pills",
+  "description": "Show, hide, and reorder composer pills across every Paseo plugin and built-in pill with instant live updates.",
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/hero.png",
+    "assets/settings.png",
+    "assets/platforms.png"
+  ],
+  "requirements": {
+    "paseo": ">=0.21.4"
+  }
+}
