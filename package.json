@@ -1,8 +1,8 @@
 {
   "name": "pills",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "Show, hide, and reorder composer pills across every Paseo plugin and built-in pill with instant live updates.",
+  "description": "Show, hide, and reorder composer pills and + New tab menu items across every Paseo plugin and built-in control with instant live updates.",
   "license": "MIT",
   "repository": {
     "type": "git",

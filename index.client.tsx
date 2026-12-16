@@ -55,9 +55,9 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(
     client.addCommandCenterItem({
       id: "pills-settings",
-      title: "Pills: Manage composer pills",
+      title: "Pills: Manage composer pills & new tab menu",
       icon: { svg: PILLS_ICON_SVG },
-      keywords: ["pills", "composer", "hide", "order", "reorder", "toolbar"],
+      keywords: ["pills", "composer", "new tab", "menu", "hide", "order", "reorder", "toolbar"],
       context: "global",
       onSelect({ openScreen }) {
         openScreen({ screenId: PILLS_SCREEN_ID });
@@ -68,7 +68,7 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(
     client.addSlashCommand({
       name: "pills",
-      description: "Open Pills settings to hide or reorder composer pills",
+      description: "Open Pills settings to hide or reorder composer pills and + New tab menu items",
       argumentHint: "",
       context: "agent",
       onSubmit({ openScreen }) {

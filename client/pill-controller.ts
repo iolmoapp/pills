@@ -1,6 +1,7 @@
 import {
   cloneElement,
   createContext,
+  Fragment,
   isValidElement,
   useContext,
   useEffect,
@@ -9,8 +10,12 @@ import {
 } from "react";
 import * as jsxRuntimeNs from "react/jsx-runtime";
 import {
+  DEFAULT_NEW_TAB_MENU_CONFIG,
   type KnownPill,
+  isNewTabItemHidden,
   isPillHidden,
+  shouldShowNewTabHistorySeparator,
+  sortByNewTabOrder,
   sortByPillOrder,
 } from "../shared/contracts";
 import { getPillsHub } from "./hub";
@@ -40,10 +45,29 @@ interface DiscoveredEntry {
 
 type TrackMode = "full" | "items" | "buttons" | "builtins";
 
-const PATCH_STATE_KEY = Symbol.for("pills.composerPillsPatch.v3");
+const PATCH_STATE_KEY = Symbol.for("pills.composerPillsPatch.v4");
 const InsidePillsTrackCtx = createContext(false);
 const InsideFallbackPillCtx = createContext(false);
+const NewTabMenuHostCtx = createContext<{ serverId?: string; isMain: boolean } | null>(null);
 const patchedTrackViews = new WeakSet<ReactElement>();
+const patchedNewTabMenus = new WeakSet<object>();
+
+interface ParsedNewTabEntry {
+  id: string;
+  meta: KnownPill;
+  group: "launch" | "history";
+  element: ReactElement;
+}
+
+interface ParsedNewTabMenu {
+  sections: ReactElement[];
+  tabsSectionIndex: number;
+  tabsSection: ReactElement | null;
+  entries: ParsedNewTabEntry[];
+  historySeparatorEl: ReactElement | null;
+  extraTrailing: ReactElement[];
+  hasMainMenuMarkers: boolean;
+}
 
 function isPillsLocalPluginTileProps(props: Record<string, unknown>): boolean {
   if (props.name !== "Pills" || props.icon) return false;
@@ -67,8 +91,10 @@ const INACTIVE_SNAPSHOT: PillsStoreSnapshot = {
     order: [],
     hiddenIds: [],
     knownPills: [],
+    newTabMenu: DEFAULT_NEW_TAB_MENU_CONFIG,
   },
   liveSeenIds: new Set<string>(),
+  liveSeenNewTabIds: new Set<string>(),
 };
 
 function resolveMutableJsxRuntime(): MutableJsxRuntime | null {
@@ -255,6 +281,182 @@ function flattenElements(children: unknown): ReactElement[] {
   };
   visit(children);
   return out;
+}
+
+function flattenElementsExpandingFragments(children: unknown): ReactElement[] {
+  const out: ReactElement[] = [];
+  const visit = (node: unknown) => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (isValidElement(node)) {
+      if (node.type === Fragment) {
+        const p = asRecord(node.props);
+        if (p && "children" in p) visit(p.children);
+        return;
+      }
+      out.push(node);
+    }
+  };
+  visit(children);
+  return out;
+}
+
+function isWorkspaceNewTabMenuHostProps(props: Record<string, unknown>): boolean {
+  return (
+    typeof props.serverId === "string" &&
+    (props.host === "main" || props.host === "explorer") &&
+    typeof props.purpose === "string" &&
+    Array.isArray(props.panePanelKinds) &&
+    "paneId" in props
+  );
+}
+
+function describeNewTabMenuItemElement(el: ReactElement): ParsedNewTabEntry | null {
+  const p = asRecord(el.props);
+  if (!p) return null;
+
+  // Built-in or plugin workspace panel launch row: <TabMenuItem item={{ id, label, launch, ... }} />
+  const item = asRecord(p.item);
+  if (
+    item &&
+    typeof item.id === "string" &&
+    typeof item.label === "string" &&
+    typeof item.launch === "function"
+  ) {
+    const rawId = item.id;
+    if (rawId.startsWith("terminal-profile:")) return null;
+    const isPlugin = rawId.startsWith("plugin:");
+    const source = isPlugin ? rawId.slice("plugin:".length).split(":")[0] || "plugin" : "Paseo";
+    const id = `tab:${rawId}`;
+    const label = item.label.trim() || rawId;
+    const keyed = el.key != null ? el : cloneElement(el, { key: `pills-tab:${id}` });
+    return {
+      id,
+      meta: {
+        id,
+        label,
+        source,
+        kind: isPlugin ? "plugin" : "builtin",
+      },
+      group: "launch",
+      element: keyed,
+    };
+  }
+
+  // History rows below the divider (still above Terminal profiles).
+  if (p.testID === "workspace-new-tab-menu-reopen-closed") {
+    const label =
+      typeof p.children === "string" && p.children.trim() ? p.children.trim() : "Reopen closed tab";
+    return {
+      id: "tab:reopen-closed",
+      meta: {
+        id: "tab:reopen-closed",
+        label,
+        source: "Paseo",
+        kind: "builtin",
+      },
+      group: "history",
+      element: cloneElement(el, { key: "pills-tab:tab:reopen-closed" }),
+    };
+  }
+
+  if (p.testID === "workspace-header-archived-agents" || p.id === "archived-agents") {
+    const label =
+      typeof p.children === "string" && p.children.trim() ? p.children.trim() : "Archived agents";
+    return {
+      id: "tab:archived-agents",
+      meta: {
+        id: "tab:archived-agents",
+        label,
+        source: "Paseo",
+        kind: "builtin",
+      },
+      group: "history",
+      element: cloneElement(el, { key: "pills-tab:tab:archived-agents" }),
+    };
+  }
+
+  return null;
+}
+
+function analyzeNewTabMenuSections(rawSections: unknown): ParsedNewTabMenu {
+  const sections = flattenElements(rawSections);
+  let tabsSectionIndex = sections.findIndex((s) => s.key === "tabs");
+  if (tabsSectionIndex === -1 && sections.length > 0) {
+    const first = sections[0]!;
+    if (first.key !== "terminal-profiles") {
+      tabsSectionIndex = 0;
+    }
+  }
+
+  if (tabsSectionIndex === -1) {
+    return {
+      sections,
+      tabsSectionIndex: -1,
+      tabsSection: null,
+      entries: [],
+      historySeparatorEl: null,
+      extraTrailing: [],
+      hasMainMenuMarkers: false,
+    };
+  }
+
+  const tabsSection = sections[tabsSectionIndex]!;
+  const tabSectionProps = asRecord(tabsSection.props);
+  const rawChildren = flattenElementsExpandingFragments(tabSectionProps?.children);
+
+  const entries: ParsedNewTabEntry[] = [];
+  let historySeparatorEl: ReactElement | null = null;
+  const extraTrailing: ReactElement[] = [];
+
+  for (const child of rawChildren) {
+    const described = describeNewTabMenuItemElement(child);
+    if (described) {
+      entries.push(described);
+      continue;
+    }
+    const cp = asRecord(child.props);
+    const looksLikeSeparator =
+      !cp ||
+      (!("children" in cp) && !("onSelect" in cp) && !("item" in cp) && !("testID" in cp));
+    if (looksLikeSeparator && entries.length > 0 && !historySeparatorEl) {
+      historySeparatorEl = child;
+      continue;
+    }
+    extraTrailing.push(child);
+  }
+
+  const hasHistory = entries.some(
+    (e) => e.id === "tab:reopen-closed" || e.id === "tab:archived-agents",
+  );
+  const hasAgent = entries.some((e) => e.id === "tab:agent");
+  const hasExplorerOnly = entries.some((e) => e.id === "tab:changes" || e.id === "tab:files");
+  const hasMainMenuMarkers = hasHistory || (hasAgent && !hasExplorerOnly);
+
+  return {
+    sections,
+    tabsSectionIndex,
+    tabsSection,
+    entries,
+    historySeparatorEl,
+    extraTrailing,
+    hasMainMenuMarkers,
+  };
+}
+
+function stripLeadingSectionSeparator(section: ReactElement): ReactElement {
+  const props = asRecord(section.props);
+  if (!props || !Array.isArray(props.children) || props.children.length === 0) return section;
+  const first = props.children[0];
+  if (!isValidElement(first)) return section;
+  const fp = asRecord(first.props);
+  const looksLikeSeparator =
+    !fp || (!("children" in fp) && !("onSelect" in fp) && !("item" in fp) && !("testID" in fp));
+  if (!looksLikeSeparator) return section;
+  const nextChildren = [null, ...props.children.slice(1)];
+  return cloneElement(section, undefined, ...nextChildren);
 }
 
 function inferServerId(elements: readonly ReactElement[]): string | undefined {
@@ -507,6 +709,85 @@ function createControllerComponents(origJsx: JsxFn) {
     return origJsx(OrigType, iconUri ? { ...props, icon: iconUri } : props);
   }
 
+  function PillsNewTabHostWrapper(rawProps: Record<string, unknown>) {
+    const { __pillsOrigType: OrigType, ...props } = rawProps;
+    const serverId = typeof props.serverId === "string" ? props.serverId : undefined;
+    const isMain = props.host === "main";
+    return origJsx(NewTabMenuHostCtx.Provider, {
+      value: { serverId, isMain },
+      children: origJsx(OrigType, props),
+    });
+  }
+
+  function PillsNewTabMenuController({ rawSections }: { rawSections: unknown }) {
+    const hostCtx = useContext(NewTabMenuHostCtx);
+    const { store, snap } = useHubStoreSnapshot(hostCtx?.serverId);
+    const parsed = analyzeNewTabMenuSections(rawSections);
+    const isMainMenu = hostCtx ? hostCtx.isMain : parsed.hasMainMenuMarkers;
+
+    const signature = isMainMenu
+      ? parsed.entries.map((entry) => `${entry.meta.id}\u0000${entry.meta.label}`).join("\u0001")
+      : "";
+
+    useEffect(() => {
+      if (!store || !isMainMenu || parsed.entries.length === 0) return;
+      store.reportDiscoveredNewTabItems(parsed.entries.map((entry) => entry.meta));
+    }, [store, isMainMenu, signature]);
+
+    if (!isMainMenu || !parsed.tabsSection || parsed.tabsSectionIndex === -1) {
+      return rawSections;
+    }
+
+    const menuConfig = snap.config.newTabMenu;
+    if (!store || !snap.active || !menuConfig.enabled) {
+      return parsed.sections.map((section, idx) =>
+        idx === parsed.tabsSectionIndex
+          ? cloneElement(section as ReactElement<Record<string, unknown>>, {
+              testID: "pills-controlled-new-tab-section",
+            })
+          : section,
+      );
+    }
+
+    const visible = parsed.entries.filter((entry) => !isNewTabItemHidden(entry.id, menuConfig));
+    const ordered = sortByNewTabOrder(visible, menuConfig);
+    const showHistorySep =
+      Boolean(parsed.historySeparatorEl) &&
+      shouldShowNewTabHistorySeparator(ordered.map((entry) => entry.id));
+
+    const tabsChildren: ReactElement[] = [];
+    let insertedHistorySep = false;
+    for (const entry of ordered) {
+      if (showHistorySep && !insertedHistorySep && entry.group === "history") {
+        tabsChildren.push(
+          cloneElement(parsed.historySeparatorEl!, { key: "pills-tab-history-sep" }),
+        );
+        insertedHistorySep = true;
+      }
+      tabsChildren.push(entry.element);
+    }
+    for (const extra of parsed.extraTrailing) {
+      tabsChildren.push(extra);
+    }
+
+    const tabsEmpty = tabsChildren.length === 0;
+    const controlledTabsSection = cloneElement(
+      parsed.tabsSection as ReactElement<Record<string, unknown>>,
+      { testID: "pills-controlled-new-tab-section" },
+      tabsChildren,
+    );
+
+    return parsed.sections.map((section, idx) => {
+      if (idx === parsed.tabsSectionIndex) {
+        return controlledTabsSection;
+      }
+      if (tabsEmpty && idx === parsed.tabsSectionIndex + 1) {
+        return stripLeadingSectionSeparator(section);
+      }
+      return section;
+    });
+  }
+
   const controllers = new Set<unknown>([
     PillsFullTrack,
     PillsItemsTrack,
@@ -524,6 +805,8 @@ function createControllerComponents(origJsx: JsxFn) {
     controllers,
     PillsFallbackPillWrapper,
     PillsPluginTileWrapper,
+    PillsNewTabHostWrapper,
+    PillsNewTabMenuController,
   };
 }
 
@@ -549,8 +832,29 @@ export function installComposerPillController(): (() => void) | null {
       refCount: 0,
     };
 
-    const { byMode, controllers, PillsFallbackPillWrapper, PillsPluginTileWrapper } =
-      createControllerComponents(origJsx);
+    const {
+      byMode,
+      controllers,
+      PillsFallbackPillWrapper,
+      PillsPluginTileWrapper,
+      PillsNewTabHostWrapper,
+      PillsNewTabMenuController,
+    } = createControllerComponents(origJsx);
+
+    let lastPreDiscoveredNewTabSig = "";
+    const scheduleBackgroundNewTabDiscovery = (rawSections: unknown) => {
+      const parsed = analyzeNewTabMenuSections(rawSections);
+      if (!parsed.hasMainMenuMarkers || parsed.entries.length === 0) return;
+      const sig = parsed.entries.map((e) => `${e.meta.id}\u0000${e.meta.label}`).join("\u0001");
+      if (sig === lastPreDiscoveredNewTabSig) return;
+      lastPreDiscoveredNewTabSig = sig;
+      const items = parsed.entries.map((e) => e.meta);
+      const notify = () => {
+        hub.pickStore(undefined)?.reportDiscoveredNewTabItems(items);
+      };
+      if (typeof queueMicrotask === "function") queueMicrotask(notify);
+      else void Promise.resolve().then(notify);
+    };
 
     const wrapCall = (orig: JsxFn): JsxFn =>
       function pillsJsx(type: unknown, props: Record<string, unknown>, key?: unknown): unknown {
@@ -582,6 +886,41 @@ export function installComposerPillController(): (() => void) | null {
                 return orig(type, { ...props, children: patchedTrackView }, key);
               }
             }
+          }
+
+          // 1b. Wrap WorkspaceNewTabMenuContent to capture serverId & host ("main" vs "explorer").
+          if (
+            type !== PillsNewTabHostWrapper &&
+            typeof type === "function" &&
+            isWorkspaceNewTabMenuHostProps(props)
+          ) {
+            return origJsx(
+              PillsNewTabHostWrapper,
+              { ...props, __pillsOrigType: type },
+              resolvedKey,
+            );
+          }
+
+          // 1c. Intercept the + New Tab menu DropdownMenuContent once (skip DropdownMenuContent -> MenuSurface forward).
+          if (
+            props.testID === "workspace-new-tab-menu" &&
+            props.children !== undefined &&
+            props.children !== null &&
+            !(
+              isValidElement(props.children) &&
+              (props.children.type === PillsNewTabMenuController ||
+                patchedNewTabMenus.has(props.children))
+            )
+          ) {
+            // Auto-discover main menu plugin panels immediately even while the dropdown is closed.
+            scheduleBackgroundNewTabDiscovery(props.children);
+            const controlled = origJsx(
+              PillsNewTabMenuController,
+              { rawSections: props.children },
+              "pills-new-tab-menu",
+            ) as ReactElement;
+            patchedNewTabMenus.add(controlled);
+            return orig(type, { ...props, children: controlled }, key);
           }
 
           // 2. Fallback for already-mounted tabs before ComposerTrackBar remounts.

@@ -2,10 +2,12 @@ import { settingsRpc } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { useSyncExternalStore } from "react";
 import {
+  BUILTIN_NEW_TAB_ITEM_IDS,
   BUILTIN_PILL_IDS,
   DEFAULT_PILLS_CONFIG,
   PILL_SETTINGS_ID,
   type KnownPill,
+  type NewTabMenuConfig,
   type PillsConfig,
   pillsChangesSub,
   pillsConfigSchema,
@@ -19,6 +21,7 @@ export interface PillsStoreSnapshot {
   readonly error: string | null;
   readonly config: PillsConfig;
   readonly liveSeenIds: ReadonlySet<string>;
+  readonly liveSeenNewTabIds: ReadonlySet<string>;
 }
 
 export interface PillsStore {
@@ -27,6 +30,7 @@ export interface PillsStore {
   subscribe(listener: () => void): () => void;
   updateConfig(mutator: (current: PillsConfig) => PillsConfig): Promise<void>;
   reportDiscovered(pills: readonly KnownPill[]): void;
+  reportDiscoveredNewTabItems(items: readonly KnownPill[]): void;
   dispose(): void;
 }
 
@@ -59,13 +63,24 @@ function sameKnownPills(a: readonly KnownPill[], b: readonly KnownPill[]): boole
   return true;
 }
 
+function sameNewTabConfig(a: NewTabMenuConfig, b: NewTabMenuConfig): boolean {
+  return (
+    a.enabled === b.enabled &&
+    a.hideNewByDefault === b.hideNewByDefault &&
+    sameStringArray(a.order, b.order) &&
+    sameStringArray(a.hiddenIds, b.hiddenIds) &&
+    sameKnownPills(a.knownItems, b.knownItems)
+  );
+}
+
 function sameConfig(a: PillsConfig, b: PillsConfig): boolean {
   return (
     a.enabled === b.enabled &&
     a.hideNewByDefault === b.hideNewByDefault &&
     sameStringArray(a.order, b.order) &&
     sameStringArray(a.hiddenIds, b.hiddenIds) &&
-    sameKnownPills(a.knownPills, b.knownPills)
+    sameKnownPills(a.knownPills, b.knownPills) &&
+    sameNewTabConfig(a.newTabMenu, b.newTabMenu)
   );
 }
 
@@ -118,6 +133,50 @@ function mergeDiscoveredIntoConfig(
   };
 }
 
+function mergeDiscoveredNewTabIntoConfig(
+  current: PillsConfig,
+  discovered: readonly KnownPill[],
+): PillsConfig | null {
+  const menu = current.newTabMenu;
+  let changed = false;
+  const nextKnown = [...menu.knownItems];
+  const nextHidden = [...menu.hiddenIds];
+  const hiddenSet = new Set(nextHidden);
+
+  for (const item of discovered) {
+    if (BUILTIN_NEW_TAB_ITEM_IDS.has(item.id)) continue;
+    const existingIdx = nextKnown.findIndex((entry) => entry.id === item.id);
+    if (existingIdx === -1) {
+      nextKnown.push(item);
+      if (menu.hideNewByDefault && !hiddenSet.has(item.id)) {
+        nextHidden.push(item.id);
+        hiddenSet.add(item.id);
+      }
+      changed = true;
+      continue;
+    }
+    const existing = nextKnown[existingIdx]!;
+    if (
+      existing.label !== item.label ||
+      existing.source !== item.source ||
+      existing.kind !== item.kind
+    ) {
+      nextKnown[existingIdx] = { ...existing, ...item };
+      changed = true;
+    }
+  }
+
+  if (!changed) return null;
+  return {
+    ...current,
+    newTabMenu: {
+      ...menu,
+      knownItems: nextKnown,
+      hiddenIds: nextHidden,
+    },
+  };
+}
+
 let activeSettingsStore: PillsStore | null = null;
 const activeStoreListeners = new Set<() => void>();
 
@@ -141,6 +200,7 @@ export function createPillsStore(client: PluginClientContext): PillsStore {
   let discoveryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   const pendingDiscovered = new Map<string, KnownPill>();
+  const pendingDiscoveredNewTab = new Map<string, KnownPill>();
 
   let snapshot: PillsStoreSnapshot = {
     active: true,
@@ -149,6 +209,7 @@ export function createPillsStore(client: PluginClientContext): PillsStore {
     error: null,
     config: { ...DEFAULT_PILLS_CONFIG },
     liveSeenIds: new Set<string>(),
+    liveSeenNewTabIds: new Set<string>(),
   };
 
   function emit(patch: Partial<PillsStoreSnapshot>) {
@@ -254,16 +315,50 @@ export function createPillsStore(client: PluginClientContext): PillsStore {
 
   function flushDiscovery(): void {
     discoveryTimer = null;
-    if (disposed || !snapshot.loaded || pendingDiscovered.size === 0) return;
-    const batch = Array.from(pendingDiscovered.values());
+    if (
+      disposed ||
+      !snapshot.loaded ||
+      (pendingDiscovered.size === 0 && pendingDiscoveredNewTab.size === 0)
+    ) {
+      return;
+    }
+    const pillBatch = Array.from(pendingDiscovered.values());
+    const newTabBatch = Array.from(pendingDiscoveredNewTab.values());
     pendingDiscovered.clear();
-    const preview = mergeDiscoveredIntoConfig(snapshot.config, batch);
-    if (!preview) return;
-    void updateConfig((current) => mergeDiscoveredIntoConfig(current, batch) ?? current);
+    pendingDiscoveredNewTab.clear();
+
+    const applyBatches = (base: PillsConfig): PillsConfig | null => {
+      let next = base;
+      let changed = false;
+      if (pillBatch.length > 0) {
+        const merged = mergeDiscoveredIntoConfig(next, pillBatch);
+        if (merged) {
+          next = merged;
+          changed = true;
+        }
+      }
+      if (newTabBatch.length > 0) {
+        const merged = mergeDiscoveredNewTabIntoConfig(next, newTabBatch);
+        if (merged) {
+          next = merged;
+          changed = true;
+        }
+      }
+      return changed ? next : null;
+    };
+
+    if (!applyBatches(snapshot.config)) return;
+    void updateConfig((current) => applyBatches(current) ?? current);
   }
 
   function scheduleDiscoveryFlush(): void {
-    if (disposed || !snapshot.loaded || pendingDiscovered.size === 0) return;
+    if (
+      disposed ||
+      !snapshot.loaded ||
+      (pendingDiscovered.size === 0 && pendingDiscoveredNewTab.size === 0)
+    ) {
+      return;
+    }
     if (discoveryTimer !== null) return;
     discoveryTimer = setTimeout(flushDiscovery, DISCOVERY_DEBOUNCE_MS);
   }
@@ -285,6 +380,27 @@ export function createPillsStore(client: PluginClientContext): PillsStore {
 
     if (liveChanged) {
       emit({ liveSeenIds: nextLive });
+    }
+    scheduleDiscoveryFlush();
+  }
+
+  function reportDiscoveredNewTabItems(items: readonly KnownPill[]): void {
+    if (disposed || items.length === 0) return;
+
+    let liveChanged = false;
+    const nextLive = new Set(snapshot.liveSeenNewTabIds);
+    for (const item of items) {
+      if (!nextLive.has(item.id)) {
+        nextLive.add(item.id);
+        liveChanged = true;
+      }
+      if (!BUILTIN_NEW_TAB_ITEM_IDS.has(item.id)) {
+        pendingDiscoveredNewTab.set(item.id, item);
+      }
+    }
+
+    if (liveChanged) {
+      emit({ liveSeenNewTabIds: nextLive });
     }
     scheduleDiscoveryFlush();
   }
@@ -314,6 +430,7 @@ export function createPillsStore(client: PluginClientContext): PillsStore {
     },
     updateConfig,
     reportDiscovered,
+    reportDiscoveredNewTabItems,
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -326,6 +443,7 @@ export function createPillsStore(client: PluginClientContext): PillsStore {
         retryTimer = null;
       }
       pendingDiscovered.clear();
+      pendingDiscoveredNewTab.clear();
       stopSubscription();
       hub.stores.delete(store);
       emit({ active: false });

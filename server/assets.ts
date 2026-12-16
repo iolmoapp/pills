@@ -13,7 +13,7 @@ export interface ListingAssetsPayload {
 }
 
 const DEFAULT_DESCRIPTION =
-  "Show, hide, and reorder composer pills across every Paseo plugin and built-in pill with instant live updates.";
+  "Show, hide, and reorder composer pills and + New tab menu items across every Paseo plugin and built-in control with instant live updates.";
 
 let cachedAssets: ListingAssetsPayload | null = null;
 
@@ -84,15 +84,16 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
       iconUri: null,
       media: [],
       overview: "",
-      version: "1.1.0",
+      version: "1.2.0",
       description: DEFAULT_DESCRIPTION,
     };
   }
 
-  const [iconUri, heroUri, settingsUri, platformsUri, overview, manifestRaw, pkgRaw] =
+  const [iconUri, heroUri, newTabMenuUri, settingsUri, platformsUri, overview, manifestRaw, pkgRaw] =
     await Promise.all([
       readPngDataUri(path.join(root, "assets", "icon.png")),
       readPngDataUri(path.join(root, "assets", "hero.png")),
+      readPngDataUri(path.join(root, "assets", "new-tab-menu.png")),
       readPngDataUri(path.join(root, "assets", "settings.png")),
       readPngDataUri(path.join(root, "assets", "platforms.png")),
       readFile(path.join(root, "OVERVIEW.md"), "utf8").catch(() => ""),
@@ -111,6 +112,15 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
       caption:
         "Hide unwanted pills and put your favorite plugin and built-in pills in your exact left-to-right order with zero reloads.",
       uri: heroUri,
+    });
+  }
+  if (newTabMenuUri) {
+    media.push({
+      id: "new-tab-menu",
+      title: "New Tab Menu (+)",
+      caption:
+        "Show, hide, and reorder every item above Terminal profiles in the + New tab menu — from Agent through Archived agents and any plugin panel.",
+      uri: newTabMenuUri,
     });
   }
   if (settingsUri) {
@@ -136,7 +146,7 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
     iconUri,
     media,
     overview,
-    version: pkg.version ?? "1.1.0",
+    version: pkg.version ?? "1.2.0",
     description: manifest.description ?? pkg.description ?? DEFAULT_DESCRIPTION,
   };
   return cachedAssets;

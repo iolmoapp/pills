@@ -1,8 +1,12 @@
 import { Platform } from "react-native";
 import {
   type KnownPill,
+  type NewTabMenuConfig,
+  NEW_TAB_HISTORY_IDS,
   type PillsConfig,
+  isNewTabItemHidden,
   isPillHidden,
+  shouldShowNewTabHistorySeparator,
 } from "../shared/contracts";
 import { getPillsHub } from "./hub";
 import type { PillsStore } from "./store";
@@ -14,6 +18,7 @@ interface StyleLike {
 
 interface ElementLike {
   tagName?: string;
+  textContent?: string | null;
   style?: StyleLike;
   children: ArrayLike<ElementLike>;
   getAttribute(name: string): string | null;
@@ -199,6 +204,196 @@ function clearElementOverrides(el: ElementLike): void {
   }
 }
 
+function resolveNewTabItemFromElement(el: ElementLike): { id: string; discovered?: KnownPill } | null {
+  const tid =
+    el.getAttribute("data-testid") ?? el.querySelector("[data-testid]")?.getAttribute("data-testid");
+  if (!tid) return null;
+
+  if (tid === "workspace-new-tab-menu-reopen-closed") {
+    return {
+      id: "tab:reopen-closed",
+      discovered: { id: "tab:reopen-closed", label: "Reopen closed tab", source: "Paseo", kind: "builtin" },
+    };
+  }
+  if (tid === "workspace-header-archived-agents") {
+    return {
+      id: "tab:archived-agents",
+      discovered: { id: "tab:archived-agents", label: "Archived agents", source: "Paseo", kind: "builtin" },
+    };
+  }
+  const prefix = "workspace-new-tab-menu-";
+  if (!tid.startsWith(prefix)) return null;
+  const rawId = tid.slice(prefix.length);
+  if (!rawId || rawId.startsWith("terminal-profile:") || rawId === "edit-terminal-profiles") {
+    return null;
+  }
+  const id = `tab:${rawId}`;
+  const isPlugin = rawId.startsWith("plugin:");
+  const source = isPlugin ? rawId.slice("plugin:".length).split(":")[0] || "plugin" : "Paseo";
+  const rawText = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+  const label = rawText || rawId;
+  return {
+    id,
+    discovered: {
+      id,
+      label,
+      source,
+      kind: isPlugin ? "plugin" : "builtin",
+    },
+  };
+}
+
+function applyWebNewTabMenus(
+  doc: NonNullable<WebGlobals["document"]>,
+  active: boolean,
+  menuConfig: NewTabMenuConfig,
+  store: PillsStore,
+): void {
+  const menus = Array.from(doc.querySelectorAll('[data-testid="workspace-new-tab-menu"]'));
+  if (menus.length === 0) return;
+
+  const rank = new Map<string, number>();
+  menuConfig.order.forEach((id, index) => {
+    if (!rank.has(id)) rank.set(id, index);
+  });
+
+  const discoveredBatch: KnownPill[] = [];
+
+  for (const menu of menus) {
+    // React's PillsNewTabMenuController already owns freshly mounted menus.
+    if (menu.querySelector('[data-testid="pills-controlled-new-tab-section"]')) {
+      continue;
+    }
+
+    // Locate the first section container holding the main menu items (above Terminal profiles).
+    const candidates = [menu, ...Array.from(menu.children)];
+    let tabsSection: ElementLike | null = null;
+    for (const candidate of candidates) {
+      const hasMainItem =
+        candidate.querySelector('[data-testid="workspace-new-tab-menu-reopen-closed"]') ||
+        candidate.querySelector('[data-testid="workspace-header-archived-agents"]') ||
+        candidate.querySelector('[data-testid="workspace-new-tab-menu-agent"]');
+      if (!hasMainItem) continue;
+      // Pick the innermost container whose direct children are the menu rows.
+      let cur = candidate;
+      for (let depth = 0; depth < 3; depth += 1) {
+        const directMatches = Array.from(cur.children).filter(
+          (ch) => resolveNewTabItemFromElement(ch) !== null,
+        );
+        if (directMatches.length > 0) {
+          tabsSection = cur;
+          break;
+        }
+        if (cur.children.length === 1) {
+          cur = cur.children[0]!;
+        } else {
+          // Multi-section wrapper: inspect first child section.
+          const firstChild = cur.children[0];
+          if (firstChild) cur = firstChild;
+          else break;
+        }
+      }
+      if (tabsSection) break;
+    }
+
+    if (!tabsSection) continue;
+
+    const directChildren = Array.from(tabsSection.children);
+    const items: Array<{ el: ElementLike; id: string; naturalIndex: number }> = [];
+    let sepEl: ElementLike | null = null;
+
+    directChildren.forEach((child, naturalIndex) => {
+      const resolved = resolveNewTabItemFromElement(child);
+      if (resolved) {
+        items.push({ el: child, id: resolved.id, naturalIndex });
+        if (resolved.discovered) discoveredBatch.push(resolved.discovered);
+      } else if (items.length > 0 && !sepEl) {
+        sepEl = child;
+      }
+    });
+
+    if (items.length === 0) continue;
+
+    const hasMainMarkers = items.some(
+      (item) =>
+        item.id === "tab:reopen-closed" ||
+        item.id === "tab:archived-agents" ||
+        item.id === "tab:agent",
+    );
+    if (!hasMainMarkers) continue;
+
+    if (!active || !menuConfig.enabled) {
+      for (const child of directChildren) clearElementOverrides(child);
+      continue;
+    }
+
+    const visibleEntries: Array<{ el: ElementLike; id: string; sortKey: number; naturalIndex: number }> = [];
+    for (const item of items) {
+      if (isNewTabItemHidden(item.id, menuConfig)) {
+        if (item.el.style) {
+          item.el.style.setProperty("display", "none", "important");
+          item.el.setAttribute(HIDDEN_ATTR, "1");
+          if (item.el.getAttribute(ORDERED_ATTR) === "1") {
+            item.el.style.removeProperty("order");
+            item.el.removeAttribute(ORDERED_ATTR);
+          }
+        }
+        continue;
+      }
+      if (item.el.style && item.el.getAttribute(HIDDEN_ATTR) === "1") {
+        item.el.style.removeProperty("display");
+        item.el.removeAttribute(HIDDEN_ATTR);
+      }
+      const sortKey = rank.get(item.id) ?? 10_000 + item.naturalIndex;
+      visibleEntries.push({ el: item.el, id: item.id, sortKey, naturalIndex: item.naturalIndex });
+    }
+
+    visibleEntries.sort((a, b) => a.sortKey - b.sortKey || a.naturalIndex - b.naturalIndex);
+
+    let lastLaunchOrder = -1;
+    visibleEntries.forEach((entry, idx) => {
+      const orderVal = idx * 2;
+      if (!NEW_TAB_HISTORY_IDS.has(entry.id)) {
+        lastLaunchOrder = orderVal;
+      }
+      if (entry.el.style) {
+        if (menuConfig.order.length > 0) {
+          entry.el.style.setProperty("order", String(orderVal));
+          entry.el.setAttribute(ORDERED_ATTR, "1");
+        } else if (entry.el.getAttribute(ORDERED_ATTR) === "1") {
+          entry.el.style.removeProperty("order");
+          entry.el.removeAttribute(ORDERED_ATTR);
+        }
+      }
+    });
+
+    if (sepEl && (sepEl as ElementLike).style) {
+      const sep = sepEl as ElementLike;
+      const showSep = shouldShowNewTabHistorySeparator(visibleEntries.map((v) => v.id));
+      if (!showSep) {
+        sep.style!.setProperty("display", "none", "important");
+        sep.setAttribute(HIDDEN_ATTR, "1");
+      } else {
+        if (sep.getAttribute(HIDDEN_ATTR) === "1") {
+          sep.style!.removeProperty("display");
+          sep.removeAttribute(HIDDEN_ATTR);
+        }
+        if (menuConfig.order.length > 0 && lastLaunchOrder >= 0) {
+          sep.style!.setProperty("order", String(lastLaunchOrder + 1));
+          sep.setAttribute(ORDERED_ATTR, "1");
+        } else if (sep.getAttribute(ORDERED_ATTR) === "1") {
+          sep.style!.removeProperty("order");
+          sep.removeAttribute(ORDERED_ATTR);
+        }
+      }
+    }
+  }
+
+  if (discoveredBatch.length > 0) {
+    store.reportDiscoveredNewTabItems(discoveredBatch);
+  }
+}
+
 /**
  * Applies visibility and CSS flexbox order immediately across every rendered ComposerTrackBar
  * on Desktop and Web (including already-open and background tabs) with zero reloads.
@@ -222,62 +417,65 @@ export function installWebPillSync(store: PillsStore): () => void {
     if (disposed) return;
 
     const snap = store.getSnapshot();
-    const scrollers = Array.from(doc.querySelectorAll('[data-testid="composer-track-scroll"]'));
-    if (scrollers.length === 0) return;
-
     const active = snap.active && snap.config.enabled;
-    const tables = buildLookupTables(snap.config);
-    const rank = new Map<string, number>();
-    snap.config.order.forEach((id, index) => {
-      if (!rank.has(id)) rank.set(id, index);
-    });
+    const scrollers = Array.from(doc.querySelectorAll('[data-testid="composer-track-scroll"]'));
 
     applying = true;
     try {
-      for (const scroller of scrollers) {
-        const trackRow = findTrackRow(scroller, getCS);
-        const flexItems = collectFlexItems(trackRow, getCS);
+      applyWebNewTabMenus(doc, snap.active, snap.config.newTabMenu, store);
 
-        flexItems.forEach((el, naturalIndex) => {
-          if (!el.style) return;
-          if (!active) {
-            clearElementOverrides(el);
-            return;
-          }
+      if (scrollers.length > 0) {
+        const tables = buildLookupTables(snap.config);
+        const rank = new Map<string, number>();
+        snap.config.order.forEach((id, index) => {
+          if (!rank.has(id)) rank.set(id, index);
+        });
 
-          const resolved = resolvePillIdForElement(el, tables, hub.liveTitleToId);
-          if (!resolved) {
-            clearElementOverrides(el);
-            return;
-          }
+        for (const scroller of scrollers) {
+          const trackRow = findTrackRow(scroller, getCS);
+          const flexItems = collectFlexItems(trackRow, getCS);
 
-          const { pillId } = resolved;
-          if (isPillHidden(pillId, snap.config)) {
-            if (el.getAttribute(HIDDEN_ATTR) !== "1") {
-              el.style.setProperty("display", "none", "important");
-              el.setAttribute(HIDDEN_ATTR, "1");
+          flexItems.forEach((el, naturalIndex) => {
+            if (!el.style) return;
+            if (!active) {
+              clearElementOverrides(el);
+              return;
             }
-            if (el.getAttribute(ORDERED_ATTR) === "1") {
+
+            const resolved = resolvePillIdForElement(el, tables, hub.liveTitleToId);
+            if (!resolved) {
+              clearElementOverrides(el);
+              return;
+            }
+
+            const { pillId } = resolved;
+            if (isPillHidden(pillId, snap.config)) {
+              if (el.getAttribute(HIDDEN_ATTR) !== "1") {
+                el.style.setProperty("display", "none", "important");
+                el.setAttribute(HIDDEN_ATTR, "1");
+              }
+              if (el.getAttribute(ORDERED_ATTR) === "1") {
+                el.style.removeProperty("order");
+                el.removeAttribute(ORDERED_ATTR);
+              }
+              return;
+            }
+
+            if (el.getAttribute(HIDDEN_ATTR) === "1") {
+              el.style.removeProperty("display");
+              el.removeAttribute(HIDDEN_ATTR);
+            }
+
+            if (snap.config.order.length > 0) {
+              const targetOrder = String(rank.get(pillId) ?? 10_000 + naturalIndex);
+              el.style.setProperty("order", targetOrder);
+              el.setAttribute(ORDERED_ATTR, "1");
+            } else if (el.getAttribute(ORDERED_ATTR) === "1") {
               el.style.removeProperty("order");
               el.removeAttribute(ORDERED_ATTR);
             }
-            return;
-          }
-
-          if (el.getAttribute(HIDDEN_ATTR) === "1") {
-            el.style.removeProperty("display");
-            el.removeAttribute(HIDDEN_ATTR);
-          }
-
-          if (snap.config.order.length > 0) {
-            const targetOrder = String(rank.get(pillId) ?? 10_000 + naturalIndex);
-            el.style.setProperty("order", targetOrder);
-            el.setAttribute(ORDERED_ATTR, "1");
-          } else if (el.getAttribute(ORDERED_ATTR) === "1") {
-            el.style.removeProperty("order");
-            el.removeAttribute(ORDERED_ATTR);
-          }
-        });
+          });
+        }
       }
     } finally {
       applying = false;
