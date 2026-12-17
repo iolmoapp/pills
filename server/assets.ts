@@ -36,22 +36,26 @@ async function findPluginRoot(): Promise<string | null> {
     const cfg = JSON.parse(await readFile(path.join(home, "config.json"), "utf8")) as {
       plugins?: Record<string, { path?: string; directory?: string; source?: string }>;
     };
-    const entry = cfg.plugins?.pills;
-    if (entry?.path) candidates.push(entry.path);
-    if (entry?.directory) candidates.push(entry.directory);
-    if (entry?.source && path.isAbsolute(entry.source)) candidates.push(entry.source);
+    for (const key of ["pillsly", "pills"]) {
+      const entry = cfg.plugins?.[key];
+      if (entry?.path) candidates.push(entry.path);
+      if (entry?.directory) candidates.push(entry.directory);
+      if (entry?.source && path.isAbsolute(entry.source)) candidates.push(entry.source);
+    }
   } catch {
     // Ignore config read failures.
   }
 
-  const managedDir = path.join(home, "plugins", "pills");
-  if (existsSync(managedDir)) {
+  for (const dirName of ["pillsly", "pills"]) {
+    const managedDir = path.join(home, "plugins", dirName);
+    if (!existsSync(managedDir)) continue;
     try {
       const subdirs = await readdir(managedDir, { withFileTypes: true });
       for (const sub of subdirs) {
         if (!sub.isDirectory()) continue;
         candidates.push(
           path.join(managedDir, sub.name, "checkout"),
+          path.join(managedDir, sub.name, "node_modules", "pillsly"),
           path.join(managedDir, sub.name, "node_modules", "pills"),
           path.join(managedDir, sub.name),
         );
@@ -84,7 +88,7 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
       iconUri: null,
       media: [],
       overview: "",
-      version: "1.2.3",
+      version: "1.2.4",
       description: DEFAULT_DESCRIPTION,
     };
   }
@@ -146,7 +150,7 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
     iconUri,
     media,
     overview,
-    version: pkg.version ?? "1.2.3",
+    version: pkg.version ?? "1.2.4",
     description: manifest.description ?? pkg.description ?? DEFAULT_DESCRIPTION,
   };
   return cachedAssets;

@@ -237,7 +237,7 @@ export function createPillsStore(client: PluginClientContext): PillsStore {
       if (disposed) return;
       emit({
         loaded: !allowRetry,
-        error: err instanceof Error ? err.message : "Failed to load Pills settings",
+        error: err instanceof Error ? err.message : "Failed to load Pillsly settings",
       });
       if (allowRetry && retryTimer === null) {
         retryTimer = setTimeout(() => {
@@ -301,7 +301,7 @@ export function createPillsStore(client: PluginClientContext): PillsStore {
       return;
     }
 
-    emit({ saving: false, error: "Could not save Pills settings after concurrent updates." });
+    emit({ saving: false, error: "Could not save Pillsly settings after concurrent updates." });
   }
 
   function updateConfig(mutator: (current: PillsConfig) => PillsConfig): Promise<void> {

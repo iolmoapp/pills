@@ -73,7 +73,7 @@ interface ParsedNewTabMenu {
 }
 
 function isPillsLocalPluginTileProps(props: Record<string, unknown>): boolean {
-  if (props.name !== "Pills" || props.icon) return false;
+  if ((props.name !== "Pillsly" && props.name !== "Pills") || props.icon) return false;
   if (props.size !== undefined && props.size !== "lg" && props.size !== "md") return false;
   for (const key of Object.keys(props)) {
     if (key !== "name" && key !== "size" && key !== "icon" && key !== "key") return false;

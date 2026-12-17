@@ -12,7 +12,7 @@ export default function contribute(client: PluginClientContext) {
   const store = createPillsStore(client);
   cleanups.push(() => store.dispose());
 
-  // Preload Pills icon so Settings -> Plugins replaces the placeholder "P" tile immediately.
+  // Preload Pillsly icon so Settings -> Plugins replaces the placeholder "P" tile immediately.
   void client
     .rpc(getListingAssetsRpc, {})
     .then((assets) => {
@@ -30,7 +30,7 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(
     client.addScreen({
       id: PILLS_SCREEN_ID,
-      title: "Pills",
+      title: "Pillsly",
       Component: PillsSettingsScreen,
     }),
   );
@@ -38,7 +38,7 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(
     client.addSidebarHeaderItem({
       id: PILLS_SCREEN_ID,
-      title: "Pills",
+      title: "Pillsly",
       Component: PillsSidebarItem,
     }),
   );
@@ -46,7 +46,7 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(
     client.addSettingsScreen({
       id: PILLS_SCREEN_ID,
-      title: "Pills",
+      title: "Pillsly",
       icon: { svg: PILLS_ICON_SVG },
       Component: PillsSettingsScreen,
     }),
@@ -55,9 +55,9 @@ export default function contribute(client: PluginClientContext) {
   cleanups.push(
     client.addCommandCenterItem({
       id: "pills-settings",
-      title: "Pills: Manage composer pills & new tab menu",
+      title: "Pillsly: Manage composer pills & new tab menu",
       icon: { svg: PILLS_ICON_SVG },
-      keywords: ["pills", "composer", "new tab", "menu", "hide", "order", "reorder", "toolbar"],
+      keywords: ["pillsly", "pills", "composer", "new tab", "menu", "hide", "order", "reorder", "toolbar"],
       context: "global",
       onSelect({ openScreen }) {
         openScreen({ screenId: PILLS_SCREEN_ID });
@@ -67,8 +67,8 @@ export default function contribute(client: PluginClientContext) {
 
   cleanups.push(
     client.addSlashCommand({
-      name: "pills",
-      description: "Open Pills settings to hide or reorder composer pills and + New tab menu items",
+      name: "pillsly",
+      description: "Open Pillsly settings to hide or reorder composer pills and + New tab menu items",
       argumentHint: "",
       context: "agent",
       onSubmit({ openScreen }) {

@@ -1,18 +1,18 @@
-Pills gives you a single settings screen to show, hide, and reorder both the **pills displayed above the Paseo chat composer** and the **items above Terminal profiles in the `+` New tab menu** — across every installed plugin and built-in Paseo control, with instant live updates and zero reloads.
+Pillsly gives you a single settings screen to show, hide, and reorder both the **pills displayed above the Paseo chat composer** and the **items above Terminal profiles in the `+` New tab menu** — across every installed plugin and built-in Paseo control, with instant live updates and zero reloads.
 
 ## Universal auto-discovery and unified ordering
 
-Whenever an agent chat renders, Pills automatically discovers every pill in the composer track bar without any per-plugin configuration:
+Whenever an agent chat renders, Pillsly automatically discovers every pill in the composer track bar without any per-plugin configuration:
 
 - **Declarative plugin pills (`addComposerPillItem`):** Keyed stably by `plugin:<pluginId>/<itemId>` using the plugin's registered title, so pills whose label changes dynamically (such as Better Paseo's Simple, Standard, and Detailed indicator) keep one consistent entry.
 - **Imperative plugin pills (`addComposerPill`):** Keyed stably by `plugin-btn:<pluginId>/<buttonId>`, preserving identity across live metric updates such as turn speed or usage counters.
 - **Built-in Paseo pills:** Covers Background work, Heartbeats, Parent agent, Tasks, Subagents, and Changes so you can interleave built-in pills and plugin pills in any left-to-right order.
 
-Once discovered, each pill stays saved in **Settings → Plugins → Pills** so even conditional pills remain configurable. Entries from plugins you later uninstall can be removed from the list with one click.
+Once discovered, each pill stays saved in **Settings → Plugins → Pillsly** so even conditional pills remain configurable. Entries from plugins you later uninstall can be removed from the list with one click.
 
 ## New tab menu (+) control
 
-In the same Pills screen, the **New tab menu (+)** section lets you toggle visibility and customize top-to-bottom order for everything shown above **Terminal profiles** in both the `+` dropdown menu and the blank **New tab** launcher page:
+In the same Pillsly screen, the **New tab menu (+)** section lets you toggle visibility and customize top-to-bottom order for everything shown above **Terminal profiles** in both the `+` dropdown menu and the blank **New tab** launcher page:
 
 - **Built-in items:** Agent, Terminal, Browser, Reopen closed tab, and Archived agents.
 - **Plugin workspace panels:** Automatically discovers every workspace panel added by installed plugins (such as Preview, Gen-UI Gallery, Git Tree, Live View, or any future plugin) keyed stably by `tab:plugin:<pluginId>:<panelId>`.
@@ -20,7 +20,7 @@ In the same Pills screen, the **New tab menu (+)** section lets you toggle visib
 
 ## Instant updates and controls
 
-Open **Pills** directly from the top-left sidebar header (can be shown or hidden under **Settings → Sidebar**), open **Settings → Plugins → Pills**, press `Cmd+K` / `Ctrl+K` and run **Pills: Manage composer pills**, or type `/pills` in any chat:
+Open **Pillsly** directly from the top-left sidebar header (can be shown or hidden under **Settings → Sidebar**), open **Settings → Plugins → Pillsly**, press `Cmd+K` / `Ctrl+K` and run **Pillsly: Manage composer pills & new tab menu**, or type `/pillsly` in any chat:
 
 - Toggle any composer pill or `+` New tab menu item on or off and move items up or down; changes apply immediately across open tabs and sync live to other connected clients of the same host.
 - Filter either list by **All**, **Plugins**, or **Built-in**, or use **Show all** and **Reset order** to restore defaults in one tap.
@@ -33,8 +33,8 @@ No accounts, tokens, or external tools are required. Requires Paseo 0.21.4 or la
 
 ## Data, permissions, and limits
 
-Pills runs locally on your Paseo host with zero runtime dependencies and makes no outbound network requests. All settings — visibility toggles, custom pill order, and discovered pill metadata — are stored locally in host-scoped Paseo plugin settings (`~/.paseo/plugin-settings/pills/pills.json`) and synced across connected clients of that host.
+Pillsly runs locally on your Paseo host with zero runtime dependencies and makes no outbound network requests. All settings — visibility toggles, custom pill order, and discovered pill metadata — are stored locally in host-scoped Paseo plugin settings (`~/.paseo/plugin-settings/pills/pills.json`) and synced across connected clients of that host.
 
-To read its own bundled listing images and overview for the in-app **Settings → Plugins → Pills** preview, the server handler checks `$PASEO_HOME/config.json` and the plugin's own directory for `paseo-plugin.json`, `package.json`, `OVERVIEW.md`, and `assets/*.png`.
+To read its own bundled listing images and overview for the in-app **Settings → Plugins → Pillsly** preview, the server handler checks `$PASEO_HOME/config.json` and the plugin's own directory for `paseo-plugin.json`, `package.json`, `OVERVIEW.md`, and `assets/*.png`.
 
-Because `@getpaseo/plugin` does not yet expose cross-plugin composer pill or `+` New tab menu ordering APIs, Pills defensively wraps the shared `react/jsx-runtime` to discover, filter, and reorder pills inside `ComposerTrackBar`, align multiple standalone plugin pills side-by-side in one horizontal row above the New workspace composer, filter and reorder items above Terminal profiles inside `workspace-new-tab-menu` and `workspace-new-tab-launchers`, and hide `workspace-new-tab-archived-group` on the New tab page across Desktop, Web, iOS, and Android (and replaces its local plugin tile placeholder with its logo). On Desktop and Web (`Platform.OS === "web"`), Pills also runs an isolated flexbox sync in `client/web.ts` so already-open tabs, New workspace screens, New tab pages, and menus reflect changes immediately without remounting or reloading Paseo. If a future Paseo release changes those internals, Paseo falls back cleanly to its default composer pills and New tab views.
+Because `@getpaseo/plugin` does not yet expose cross-plugin composer pill or `+` New tab menu ordering APIs, Pillsly defensively wraps the shared `react/jsx-runtime` to discover, filter, and reorder pills inside `ComposerTrackBar`, align multiple standalone plugin pills side-by-side in one horizontal row above the New workspace composer, filter and reorder items above Terminal profiles inside `workspace-new-tab-menu` and `workspace-new-tab-launchers`, and hide `workspace-new-tab-archived-group` on the New tab page across Desktop, Web, iOS, and Android (and replaces its local plugin tile placeholder with its logo). On Desktop and Web (`Platform.OS === "web"`), Pillsly also runs an isolated flexbox sync in `client/web.ts` so already-open tabs, New workspace screens, New tab pages, and menus reflect changes immediately without remounting or reloading Paseo. If a future Paseo release changes those internals, Paseo falls back cleanly to its default composer pills and New tab views.

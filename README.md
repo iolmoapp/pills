@@ -1,8 +1,8 @@
-# Pills
+# Pillsly
 
 Show, hide, and reorder **composer pills** and **`+` New tab menu items** across every [Paseo](https://paseo.sh) plugin and built-in control — with automatic discovery, instant live updates across open tabs, and host-synced settings on Desktop, Web, iOS, and Android.
 
-![Pills Hero](assets/hero.png)
+![Pillsly Hero](assets/hero.png)
 
 ## Features
 
@@ -14,7 +14,7 @@ Show, hide, and reorder **composer pills** and **`+` New tab menu items** across
 - **Optional opt-in mode for new plugins:** Enable **Hide newly discovered plugin pills** to automatically keep new plugin pills out of your composer bar until you turn them on.
 - **Live host sync across devices:** Stores your catalog, visibility toggles, and order in host-scoped Paseo settings (`~/.paseo/plugin-settings/pills/pills.json`) and pushes updates live across Desktop, Web, iOS, and Android.
 - **Coexists safely with other plugins:** Chains cleanly alongside Forkly, MCPsly, SKILLsly, Better Paseo, Turn Speed, Live View, and any other installed plugin; clean up stale entries from uninstalled plugins in one click.
-- **One-tap sidebar shortcut, slash command & Command Center:** Open **Pills** directly from the top-left sidebar header on Desktop, Web, iOS, and Android, from **Settings → Plugins → Pills**, via `/pills`, or from `Cmd+K` / `Ctrl+K`.
+- **One-tap sidebar shortcut, slash command & Command Center:** Open **Pillsly** directly from the top-left sidebar header on Desktop, Web, iOS, and Android, from **Settings → Plugins → Pillsly**, via `/pillsly`, or from `Cmd+K` / `Ctrl+K`.
 
 ![Control the + New Tab Menu](assets/new-tab-menu.png)
 
@@ -41,10 +41,10 @@ Show, hide, and reorder **composer pills** and **`+` New tab menu items** across
 Install directly from GitHub:
 
 ```bash
-paseo plugin add git:iolmoapp/pills
+paseo plugin add git:iolmoapp/pillsly
 ```
 
-Or once approved in the Paseo plugin marketplace:
+Or from the Paseo plugin marketplace:
 
 ```bash
 paseo plugin add iolmoapp/pills
