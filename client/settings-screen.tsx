@@ -763,7 +763,7 @@ function PillsSettingsBody({
 
       <OrderableCatalogSection
         title="New tab menu (+)"
-        subtitle="Control items shown above Terminal profiles when opening a new tab (Agent through Archived agents). Terminal profiles remain managed in Paseo Settings."
+        subtitle="Control items shown above Terminal profiles in both the + New tab menu and the New tab page (Agent through Archived agents). Terminal profiles remain managed in Paseo Settings."
         itemNoun="menu items"
         moveUpLabel="up"
         moveDownLabel="down"
@@ -806,7 +806,7 @@ function PillsSettingsBody({
           />
           <SettingsSwitch
             label="Manage new tab menu (+)"
-            hint="Apply custom visibility and ordering to items above Terminal profiles in the + New tab menu."
+            hint="Apply custom visibility and ordering to items above Terminal profiles in both the + New tab menu and the New tab page."
             value={tabMenuConfig.enabled}
             onValueChange={(enabled) => {
               void store.updateConfig((current) => ({

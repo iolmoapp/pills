@@ -6,7 +6,7 @@ Show, hide, and reorder **composer pills** and **`+` New tab menu items** across
 
 ## Features
 
-- **Control the `+` New tab menu (above Terminal profiles):** Show, hide, and reorder every item from **Agent**, **Terminal**, and **Browser**, through all installed plugin workspace panels (e.g. **Preview**, **Gen-UI Gallery**, **Git Tree**, **Live View**), up to **Reopen closed tab** and **Archived agents** — leaving **Terminal profiles** managed cleanly in Paseo Settings.
+- **Control the `+` New tab menu & New tab page (above Terminal profiles):** Show, hide, and reorder every item in both the `+` dropdown menu and the blank **New tab** launcher screen — from **Agent**, **Terminal**, and **Browser**, through all installed plugin workspace panels (e.g. **Preview**, **Gen-UI Gallery**, **Git Tree**, **Live View**), up to **Reopen closed tab** and **Archived agents** — leaving **Terminal profiles** managed cleanly in Paseo Settings.
 - **Works with any plugin, zero hardcoding:** Automatically discovers every declarative plugin pill (`addComposerPillItem`), every imperative plugin pill (`addComposerPill`), every plugin workspace panel in the `+` menu, and built-in Paseo controls without per-plugin configuration.
 - **Show, hide & reorder in one unified list:** Mix plugin pills and built-in Paseo pills in any left-to-right order, filter by **All**, **Plugins**, or **Built-in**, and reset order or show all in one tap.
 - **Instant live apply — zero reloads:** Flipping a switch or moving a pill updates active and background tabs immediately on the spot without restarting Paseo or reloading the daemon.

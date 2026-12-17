@@ -12,7 +12,7 @@ Once discovered, each pill stays saved in **Settings → Plugins → Pills** so 
 
 ## New tab menu (+) control
 
-In the same Pills screen, the **New tab menu (+)** section lets you toggle visibility and customize top-to-bottom order for everything shown above **Terminal profiles** when opening a new tab:
+In the same Pills screen, the **New tab menu (+)** section lets you toggle visibility and customize top-to-bottom order for everything shown above **Terminal profiles** in both the `+` dropdown menu and the blank **New tab** launcher page:
 
 - **Built-in items:** Agent, Terminal, Browser, Reopen closed tab, and Archived agents.
 - **Plugin workspace panels:** Automatically discovers every workspace panel added by installed plugins (such as Preview, Gen-UI Gallery, Git Tree, Live View, or any future plugin) keyed stably by `tab:plugin:<pluginId>:<panelId>`.
@@ -37,4 +37,4 @@ Pills runs locally on your Paseo host with zero runtime dependencies and makes n
 
 To read its own bundled listing images and overview for the in-app **Settings → Plugins → Pills** preview, the server handler checks `$PASEO_HOME/config.json` and the plugin's own directory for `paseo-plugin.json`, `package.json`, `OVERVIEW.md`, and `assets/*.png`.
 
-Because `@getpaseo/plugin` does not yet expose cross-plugin composer pill or `+` New tab menu ordering APIs, Pills defensively wraps the shared `react/jsx-runtime` to discover, filter, and reorder pills inside `ComposerTrackBar` and items above Terminal profiles inside `workspace-new-tab-menu` across Desktop, Web, iOS, and Android (and replaces its local plugin tile placeholder with its logo). On Desktop and Web (`Platform.OS === "web"`), Pills also runs an isolated flexbox sync in `client/web.ts` so already-open tabs and menus reflect toggle and order changes immediately without remounting or reloading Paseo. If a future Paseo release changes those internals, Paseo falls back cleanly to its default composer pills and New tab menu.
+Because `@getpaseo/plugin` does not yet expose cross-plugin composer pill or `+` New tab menu ordering APIs, Pills defensively wraps the shared `react/jsx-runtime` to discover, filter, and reorder pills inside `ComposerTrackBar`, items above Terminal profiles inside `workspace-new-tab-menu` and `workspace-new-tab-launchers`, and the `workspace-new-tab-archived-group` section on the New tab page across Desktop, Web, iOS, and Android (and replaces its local plugin tile placeholder with its logo). On Desktop and Web (`Platform.OS === "web"`), Pills also runs an isolated flexbox sync in `client/web.ts` so already-open tabs, New tab pages, and menus reflect toggle and order changes immediately without remounting or reloading Paseo. If a future Paseo release changes those internals, Paseo falls back cleanly to its default composer pills and New tab views.

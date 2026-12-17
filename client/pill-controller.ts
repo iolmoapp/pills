@@ -564,7 +564,9 @@ function buildUnifiedEntries(
   return unified;
 }
 
-function createControllerComponents(origJsx: JsxFn) {
+function createControllerComponents(origJsx: JsxFn, origJsxs: JsxFn) {
+  const renderOrig = (type: unknown, props: Record<string, unknown>, key?: unknown) =>
+    Array.isArray(props.children) ? origJsxs(type, props, key) : origJsx(type, props, key);
   function useHubStoreSnapshot(serverId: string | undefined): {
     store: PillsStore | null;
     snap: PillsStoreSnapshot;
@@ -788,6 +790,78 @@ function createControllerComponents(origJsx: JsxFn) {
     });
   }
 
+  function PillsNewTabPanelLaunchersController({ rawGroups }: { rawGroups: unknown }) {
+    const hostCtx = useContext(NewTabMenuHostCtx);
+    const { store, snap } = useHubStoreSnapshot(hostCtx?.serverId);
+    const parsed = analyzeNewTabMenuSections(rawGroups);
+    const isMainPanel = hostCtx ? hostCtx.isMain : parsed.hasMainMenuMarkers;
+
+    const signature = isMainPanel
+      ? parsed.entries.map((entry) => `${entry.meta.id}\u0000${entry.meta.label}`).join("\u0001")
+      : "";
+
+    useEffect(() => {
+      if (!store || !isMainPanel || parsed.entries.length === 0) return;
+      store.reportDiscoveredNewTabItems(parsed.entries.map((entry) => entry.meta));
+    }, [store, isMainPanel, signature]);
+
+    if (!isMainPanel || !parsed.tabsSection || parsed.tabsSectionIndex === -1) {
+      return rawGroups;
+    }
+
+    const menuConfig = snap.config.newTabMenu;
+    if (!store || !snap.active || !menuConfig.enabled) {
+      return parsed.sections.map((section, idx) =>
+        idx === parsed.tabsSectionIndex
+          ? cloneElement(section as ReactElement<Record<string, unknown>>, {
+              testID: "pills-controlled-new-tab-section",
+            })
+          : section,
+      );
+    }
+
+    const visible = parsed.entries.filter((entry) => !isNewTabItemHidden(entry.id, menuConfig));
+    const ordered = sortByNewTabOrder(visible, menuConfig);
+    const nextChildren: ReactElement[] = [
+      ...ordered.map((entry) => entry.element),
+      ...parsed.extraTrailing,
+    ];
+
+    const tabsEmpty = nextChildren.length === 0;
+    const controlledTabsGroup = cloneElement(
+      parsed.tabsSection as ReactElement<Record<string, unknown>>,
+      tabsEmpty
+        ? { testID: "pills-controlled-new-tab-section", style: { display: "none" } }
+        : { testID: "pills-controlled-new-tab-section" },
+      nextChildren,
+    );
+
+    return parsed.sections.map((section, idx) =>
+      idx === parsed.tabsSectionIndex ? controlledTabsGroup : section,
+    );
+  }
+
+  function PillsNewTabArchivedGroupController(rawProps: Record<string, unknown>) {
+    const { __pillsOrigType: OrigType, __pillsOrigProps: origProps } = rawProps as {
+      __pillsOrigType: unknown;
+      __pillsOrigProps: Record<string, unknown>;
+    };
+    const hostCtx = useContext(NewTabMenuHostCtx);
+    const { store, snap } = useHubStoreSnapshot(hostCtx?.serverId);
+    const menuConfig = snap.config.newTabMenu;
+
+    if (
+      store &&
+      snap.active &&
+      menuConfig.enabled &&
+      isNewTabItemHidden("tab:archived-agents", menuConfig)
+    ) {
+      return null;
+    }
+
+    return renderOrig(OrigType, origProps);
+  }
+
   const controllers = new Set<unknown>([
     PillsFullTrack,
     PillsItemsTrack,
@@ -807,6 +881,8 @@ function createControllerComponents(origJsx: JsxFn) {
     PillsPluginTileWrapper,
     PillsNewTabHostWrapper,
     PillsNewTabMenuController,
+    PillsNewTabPanelLaunchersController,
+    PillsNewTabArchivedGroupController,
   };
 }
 
@@ -839,7 +915,9 @@ export function installComposerPillController(): (() => void) | null {
       PillsPluginTileWrapper,
       PillsNewTabHostWrapper,
       PillsNewTabMenuController,
-    } = createControllerComponents(origJsx);
+      PillsNewTabPanelLaunchersController,
+      PillsNewTabArchivedGroupController,
+    } = createControllerComponents(origJsx, origJsxs);
 
     let lastPreDiscoveredNewTabSig = "";
     const scheduleBackgroundNewTabDiscovery = (rawSections: unknown) => {
@@ -921,6 +999,39 @@ export function installComposerPillController(): (() => void) | null {
             ) as ReactElement;
             patchedNewTabMenus.add(controlled);
             return orig(type, { ...props, children: controlled }, key);
+          }
+
+          // 1d. Intercept the + New Tab page launcher rail so visibility & order apply there too.
+          if (
+            props.testID === "workspace-new-tab-launchers" &&
+            props.children !== undefined &&
+            props.children !== null &&
+            !(
+              isValidElement(props.children) &&
+              (props.children.type === PillsNewTabPanelLaunchersController ||
+                patchedNewTabMenus.has(props.children))
+            )
+          ) {
+            scheduleBackgroundNewTabDiscovery(props.children);
+            const controlled = origJsx(
+              PillsNewTabPanelLaunchersController,
+              { rawGroups: props.children },
+              "pills-new-tab-launchers",
+            ) as ReactElement;
+            patchedNewTabMenus.add(controlled);
+            return orig(type, { ...props, children: controlled }, key);
+          }
+
+          // 1e. Hide the Archived agents group on the + New Tab page when Archived agents is toggled off.
+          if (
+            props.testID === "workspace-new-tab-archived-group" &&
+            type !== PillsNewTabArchivedGroupController
+          ) {
+            return origJsx(
+              PillsNewTabArchivedGroupController,
+              { __pillsOrigType: type, __pillsOrigProps: props },
+              resolvedKey,
+            );
           }
 
           // 2. Fallback for already-mounted tabs before ComposerTrackBar remounts.

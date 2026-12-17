@@ -394,6 +394,156 @@ function applyWebNewTabMenus(
   }
 }
 
+function resolveNewTabPanelItemFromElement(
+  el: ElementLike,
+): { id: string; discovered?: KnownPill } | null {
+  const tid =
+    el.getAttribute("data-testid") ?? el.querySelector("[data-testid]")?.getAttribute("data-testid");
+  if (!tid) return null;
+  const prefix = "workspace-new-tab-";
+  if (!tid.startsWith(prefix)) return null;
+  const rawId = tid.slice(prefix.length);
+  if (
+    !rawId ||
+    rawId.startsWith("menu-") ||
+    rawId.startsWith("terminal-profile:") ||
+    rawId.startsWith("archived-") ||
+    rawId === "panel" ||
+    rawId === "launchers" ||
+    rawId === "edit-terminal-profiles"
+  ) {
+    return null;
+  }
+  const id = `tab:${rawId}`;
+  const isPlugin = rawId.startsWith("plugin:");
+  const source = isPlugin ? rawId.slice("plugin:".length).split(":")[0] || "plugin" : "Paseo";
+  const rawText = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+  const label = rawText || rawId;
+  return {
+    id,
+    discovered: {
+      id,
+      label,
+      source,
+      kind: isPlugin ? "plugin" : "builtin",
+    },
+  };
+}
+
+function applyWebNewTabPanels(
+  doc: NonNullable<WebGlobals["document"]>,
+  active: boolean,
+  menuConfig: NewTabMenuConfig,
+  store: PillsStore,
+): void {
+  const panels = Array.from(doc.querySelectorAll('[data-testid="workspace-new-tab-panel"]'));
+  if (panels.length === 0) return;
+
+  const rank = new Map<string, number>();
+  menuConfig.order.forEach((id, index) => {
+    if (!rank.has(id)) rank.set(id, index);
+  });
+
+  const discoveredBatch: KnownPill[] = [];
+
+  for (const panel of panels) {
+    const launchers = panel.querySelector('[data-testid="workspace-new-tab-launchers"]');
+    if (launchers && !launchers.querySelector('[data-testid="pills-controlled-new-tab-section"]')) {
+      const groups = Array.from(launchers.children);
+      let tabsGroup: ElementLike | null = null;
+      for (const group of groups) {
+        if (group.querySelector('[data-testid="workspace-new-tab-agent"]')) {
+          tabsGroup = group;
+          break;
+        }
+      }
+
+      if (tabsGroup) {
+        const directChildren = Array.from(tabsGroup.children);
+        const items: Array<{ el: ElementLike; id: string; naturalIndex: number }> = [];
+        directChildren.forEach((child, naturalIndex) => {
+          const resolved = resolveNewTabPanelItemFromElement(child);
+          if (resolved) {
+            items.push({ el: child, id: resolved.id, naturalIndex });
+            if (resolved.discovered) discoveredBatch.push(resolved.discovered);
+          }
+        });
+
+        if (items.length > 0) {
+          if (!active || !menuConfig.enabled) {
+            clearElementOverrides(tabsGroup);
+            for (const child of directChildren) clearElementOverrides(child);
+          } else {
+            const visibleEntries: Array<{
+              el: ElementLike;
+              id: string;
+              sortKey: number;
+              naturalIndex: number;
+            }> = [];
+            for (const item of items) {
+              if (isNewTabItemHidden(item.id, menuConfig)) {
+                if (item.el.style) {
+                  item.el.style.setProperty("display", "none", "important");
+                  item.el.setAttribute(HIDDEN_ATTR, "1");
+                  if (item.el.getAttribute(ORDERED_ATTR) === "1") {
+                    item.el.style.removeProperty("order");
+                    item.el.removeAttribute(ORDERED_ATTR);
+                  }
+                }
+                continue;
+              }
+              if (item.el.style && item.el.getAttribute(HIDDEN_ATTR) === "1") {
+                item.el.style.removeProperty("display");
+                item.el.removeAttribute(HIDDEN_ATTR);
+              }
+              const sortKey = rank.get(item.id) ?? 10_000 + item.naturalIndex;
+              visibleEntries.push({
+                el: item.el,
+                id: item.id,
+                sortKey,
+                naturalIndex: item.naturalIndex,
+              });
+            }
+
+            if (visibleEntries.length === 0 && tabsGroup.style) {
+              tabsGroup.style.setProperty("display", "none", "important");
+              tabsGroup.setAttribute(HIDDEN_ATTR, "1");
+            } else {
+              clearElementOverrides(tabsGroup);
+            }
+
+            visibleEntries.sort((a, b) => a.sortKey - b.sortKey || a.naturalIndex - b.naturalIndex);
+            visibleEntries.forEach((entry, idx) => {
+              if (!entry.el.style) return;
+              if (menuConfig.order.length > 0) {
+                entry.el.style.setProperty("order", String(idx));
+                entry.el.setAttribute(ORDERED_ATTR, "1");
+              } else if (entry.el.getAttribute(ORDERED_ATTR) === "1") {
+                entry.el.style.removeProperty("order");
+                entry.el.removeAttribute(ORDERED_ATTR);
+              }
+            });
+          }
+        }
+      }
+    }
+
+    const archivedGroup = panel.querySelector('[data-testid="workspace-new-tab-archived-group"]');
+    if (archivedGroup && archivedGroup.style) {
+      if (active && menuConfig.enabled && isNewTabItemHidden("tab:archived-agents", menuConfig)) {
+        archivedGroup.style.setProperty("display", "none", "important");
+        archivedGroup.setAttribute(HIDDEN_ATTR, "1");
+      } else {
+        clearElementOverrides(archivedGroup);
+      }
+    }
+  }
+
+  if (discoveredBatch.length > 0) {
+    store.reportDiscoveredNewTabItems(discoveredBatch);
+  }
+}
+
 /**
  * Applies visibility and CSS flexbox order immediately across every rendered ComposerTrackBar
  * on Desktop and Web (including already-open and background tabs) with zero reloads.
@@ -423,6 +573,7 @@ export function installWebPillSync(store: PillsStore): () => void {
     applying = true;
     try {
       applyWebNewTabMenus(doc, snap.active, snap.config.newTabMenu, store);
+      applyWebNewTabPanels(doc, snap.active, snap.config.newTabMenu, store);
 
       if (scrollers.length > 0) {
         const tables = buildLookupTables(snap.config);
