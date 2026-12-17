@@ -292,16 +292,25 @@ function OrderableCatalogSection({
                     paddingVertical: compact ? 10 : 11,
                     borderTopWidth: idx === 0 ? 0 : 1,
                     borderTopColor: colors.border,
-                    opacity: enabled ? (isVisible ? 1 : 0.62) : 0.5,
                   }}
                 >
                   <View
                     style={{
-                      width: 22,
+                      flex: 1,
+                      minWidth: 0,
+                      flexDirection: "row",
                       alignItems: "center",
-                      justifyContent: "center",
+                      gap: compact ? 8 : 10,
+                      opacity: enabled ? (isVisible ? 1 : 0.62) : 0.5,
                     }}
                   >
+                    <View
+                      style={{
+                        width: 22,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
                     <Text
                       style={{
                         color: colors.foregroundMuted,
@@ -416,24 +425,25 @@ function OrderableCatalogSection({
                     </Text>
                   </View>
 
-                  {!isBuiltin && !isLive ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove saved entry ${item.label}`}
-                      onPress={() => onRemoveStale(item)}
-                      hitSlop={6}
-                      style={({ pressed }) => ({
-                        width: 28,
-                        height: 28,
-                        borderRadius: 7,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        opacity: pressed ? 0.65 : 0.8,
-                      })}
-                    >
-                      <Icon name="Trash2" size={14} color={colors.foregroundMuted} />
-                    </Pressable>
-                  ) : null}
+                    {!isBuiltin && !isLive ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove saved entry ${item.label}`}
+                        onPress={() => onRemoveStale(item)}
+                        hitSlop={6}
+                        style={({ pressed }) => ({
+                          width: 28,
+                          height: 28,
+                          borderRadius: 7,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          opacity: pressed ? 0.65 : 0.8,
+                        })}
+                      >
+                        <Icon name="Trash2" size={14} color={colors.foregroundMuted} />
+                      </Pressable>
+                    ) : null}
+                  </View>
 
                   <ToggleSwitch
                     value={isVisible}
