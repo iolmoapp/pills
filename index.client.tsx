@@ -54,7 +54,7 @@ export default function contribute(client: PluginClientContext) {
 
   cleanups.push(
     client.addCommandCenterItem({
-      id: "pills-settings",
+      id: "pillsly-settings",
       title: "Pillsly: Manage composer pills & new tab menu",
       icon: { svg: PILLS_ICON_SVG },
       keywords: ["pillsly", "pills", "composer", "new tab", "menu", "hide", "order", "reorder", "toolbar"],

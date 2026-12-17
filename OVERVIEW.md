@@ -33,7 +33,7 @@ No accounts, tokens, or external tools are required. Requires Paseo 0.21.4 or la
 
 ## Data, permissions, and limits
 
-Pillsly runs locally on your Paseo host with zero runtime dependencies and makes no outbound network requests. All settings — visibility toggles, custom pill order, and discovered pill metadata — are stored locally in host-scoped Paseo plugin settings (`~/.paseo/plugin-settings/pills/pills.json`) and synced across connected clients of that host.
+Pillsly runs locally on your Paseo host with zero runtime dependencies and makes no outbound network requests. All settings — visibility toggles, custom pill order, and discovered pill metadata — are stored locally in host-scoped Paseo plugin settings (`~/.paseo/plugin-settings/pillsly/pillsly.json`) and synced across connected clients of that host.
 
 To read its own bundled listing images and overview for the in-app **Settings → Plugins → Pillsly** preview, the server handler checks `$PASEO_HOME/config.json` and the plugin's own directory for `paseo-plugin.json`, `package.json`, `OVERVIEW.md`, and `assets/*.png`.
 

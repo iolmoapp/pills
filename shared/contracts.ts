@@ -1,7 +1,7 @@
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
-export const PILL_SETTINGS_ID = "pills";
+export const PILL_SETTINGS_ID = "pillsly";
 
 export const PillKindSchema = z.enum(["plugin", "builtin"]);
 export type PillKind = z.infer<typeof PillKindSchema>;
@@ -88,7 +88,7 @@ export const pillsSettings = defineSettings({
 });
 
 export const pillsChangesSub = defineSubscription({
-  name: "pills.settings.changes",
+  name: "pillsly.settings.changes",
   input: z.object({}),
   event: z.object({
     revision: z.string(),
@@ -96,7 +96,7 @@ export const pillsChangesSub = defineSubscription({
 });
 
 export const getListingAssetsRpc = defineRpc({
-  name: "pills.assets.get",
+  name: "pillsly.assets.get",
   input: z.object({}),
   output: z.object({
     iconUri: z.string().nullable(),

@@ -1,7 +1,7 @@
 import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 
-export const PILLS_SCREEN_ID = "pills";
+export const PILLS_SCREEN_ID = "pillsly";
 
 /** Monochrome stacked-capsule mark matching assets/icon.png, drawn in the host surface colour. */
 export const PILLS_ICON_SVG =

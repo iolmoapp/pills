@@ -503,7 +503,7 @@ function PillsSettingsBody({
   const [selectedIdx, setSelectedIdx] = useState(0);
 
   const assetsQuery = useQuery({
-    queryKey: ["pills", "listing-assets"],
+    queryKey: ["pillsly", "listing-assets"],
     queryFn: () => fetchAssets({}),
     staleTime: 60_000,
   });
