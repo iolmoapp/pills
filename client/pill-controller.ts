@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type ReactElement,
 } from "react";
+import { View } from "react-native";
 import * as jsxRuntimeNs from "react/jsx-runtime";
 import {
   DEFAULT_NEW_TAB_MENU_CONFIG,
@@ -49,8 +50,10 @@ const PATCH_STATE_KEY = Symbol.for("pills.composerPillsPatch.v4");
 const InsidePillsTrackCtx = createContext(false);
 const InsideFallbackPillCtx = createContext(false);
 const NewTabMenuHostCtx = createContext<{ serverId?: string; isMain: boolean } | null>(null);
+const NewWorkspaceComposerCtx = createContext(false);
 const patchedTrackViews = new WeakSet<ReactElement>();
 const patchedNewTabMenus = new WeakSet<object>();
+const patchedNewWorkspaceDocks = new WeakSet<object>();
 
 interface ParsedNewTabEntry {
   id: string;
@@ -311,6 +314,54 @@ function isWorkspaceNewTabMenuHostProps(props: Record<string, unknown>): boolean
     Array.isArray(props.panePanelKinds) &&
     "paneId" in props
   );
+}
+
+function isNewWorkspaceComposerDockProps(props: Record<string, unknown>): boolean {
+  return (
+    typeof props.centered === "boolean" &&
+    props.fullscreen === false &&
+    Array.isArray(props.children) &&
+    props.children.length === 2
+  );
+}
+
+function isWorkspaceCreateComposerElement(node: unknown): boolean {
+  if (!isValidElement(node)) return false;
+  const p = asRecord(node.props);
+  return Boolean(p && p.submitButtonTestID === "workspace-create-submit");
+}
+
+function isStandaloneDraftPillOuterRowProps(props: Record<string, unknown>): boolean {
+  const outerStyle = asRecord(props.style);
+  if (
+    !outerStyle ||
+    outerStyle.width !== "100%" ||
+    outerStyle.paddingHorizontal !== 16 ||
+    outerStyle.alignItems !== "center" ||
+    typeof outerStyle.paddingTop !== "number" ||
+    typeof outerStyle.paddingBottom !== "number"
+  ) {
+    return false;
+  }
+  if (!isValidElement(props.children)) return false;
+  const innerProps = asRecord(props.children.props);
+  const innerStyle = asRecord(innerProps?.style);
+  return Boolean(
+    innerStyle &&
+      innerStyle.width === "100%" &&
+      innerStyle.flexDirection === "row" &&
+      innerStyle.alignItems === "center" &&
+      typeof innerStyle.maxWidth === "number",
+  );
+}
+
+function isNewWorkspaceComposerOuterViewProps(props: Record<string, unknown>): boolean {
+  if (!Array.isArray(props.children) || props.children.length !== 2) return false;
+  const railChild = props.children[1];
+  if (!isValidElement(railChild)) return false;
+  const railProps = asRecord(railChild.props);
+  const dataSet = asRecord(railProps?.dataSet);
+  return Boolean(dataSet?.chatRailLane === "true" && typeof railProps?.onLayout === "function");
 }
 
 function describeNewTabMenuItemElement(el: ReactElement): ParsedNewTabEntry | null {
@@ -862,6 +913,89 @@ function createControllerComponents(origJsx: JsxFn, origJsxs: JsxFn) {
     return renderOrig(OrigType, origProps);
   }
 
+  function PillsNewWorkspaceComposerSlot({ children }: { children: unknown }) {
+    const { store, snap } = useHubStoreSnapshot(undefined);
+    if (!store || !snap.active) {
+      return children;
+    }
+    return origJsx(NewWorkspaceComposerCtx.Provider, {
+      value: true,
+      children: origJsx(View, {
+        testID: "pills-new-workspace-composer-host",
+        style: {
+          width: "100%",
+          maxWidth: 768,
+          alignSelf: "center",
+          paddingHorizontal: 16,
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          columnGap: 6,
+        },
+        children,
+      }),
+    });
+  }
+
+  function PillsNewWorkspacePillRowItem(rawProps: Record<string, unknown>) {
+    const { __pillsOrigType: OrigType, __pillsOrigProps: origProps } = rawProps as {
+      __pillsOrigType: unknown;
+      __pillsOrigProps: Record<string, unknown>;
+    };
+    const inNewWorkspace = useContext(NewWorkspaceComposerCtx);
+    if (!inNewWorkspace) {
+      return renderOrig(OrigType, origProps);
+    }
+
+    const outerStyle = asRecord(origProps.style) ?? {};
+    const innerEl = origProps.children as ReactElement<Record<string, unknown>>;
+    const innerProps = asRecord(innerEl.props) ?? {};
+    const innerStyle = asRecord(innerProps.style) ?? {};
+    const { width: _iw, maxWidth: _imw, ...restInnerStyle } = innerStyle;
+    const inlineInner = cloneElement(innerEl, {
+      style: { ...restInnerStyle, flexDirection: "row", alignItems: "center", gap: 6 },
+    });
+
+    return renderOrig(OrigType, {
+      ...origProps,
+      testID: origProps.testID ?? "pills-nw-pill-item",
+      style: {
+        paddingTop: typeof outerStyle.paddingTop === "number" ? outerStyle.paddingTop : 8,
+        paddingBottom: typeof outerStyle.paddingBottom === "number" ? outerStyle.paddingBottom : 8,
+      },
+      children: inlineInner,
+    });
+  }
+
+  function PillsNewWorkspaceComposerBody(rawProps: Record<string, unknown>) {
+    const { __pillsOrigType: OrigType, __pillsOrigProps: origProps } = rawProps as {
+      __pillsOrigType: unknown;
+      __pillsOrigProps: Record<string, unknown>;
+    };
+    const inNewWorkspace = useContext(NewWorkspaceComposerCtx);
+    if (!inNewWorkspace) {
+      return renderOrig(OrigType, origProps);
+    }
+
+    const origChildren = origProps.children as unknown[];
+    const railEl = origChildren[1] as ReactElement<Record<string, unknown>>;
+    const railProps = asRecord(railEl.props) ?? {};
+    const patchedRail = cloneElement(railEl, {
+      dataSet: undefined,
+      style: [railProps.style, { paddingHorizontal: 0 }],
+      children: origJsx(NewWorkspaceComposerCtx.Provider, {
+        value: false,
+        children: railProps.children,
+      }),
+    });
+
+    return renderOrig(OrigType, {
+      ...origProps,
+      style: [origProps.style, { flexBasis: "100%", width: "100%" }],
+      children: [origChildren[0], patchedRail],
+    });
+  }
+
   const controllers = new Set<unknown>([
     PillsFullTrack,
     PillsItemsTrack,
@@ -883,6 +1017,9 @@ function createControllerComponents(origJsx: JsxFn, origJsxs: JsxFn) {
     PillsNewTabMenuController,
     PillsNewTabPanelLaunchersController,
     PillsNewTabArchivedGroupController,
+    PillsNewWorkspaceComposerSlot,
+    PillsNewWorkspacePillRowItem,
+    PillsNewWorkspaceComposerBody,
   };
 }
 
@@ -917,6 +1054,9 @@ export function installComposerPillController(): (() => void) | null {
       PillsNewTabMenuController,
       PillsNewTabPanelLaunchersController,
       PillsNewTabArchivedGroupController,
+      PillsNewWorkspaceComposerSlot,
+      PillsNewWorkspacePillRowItem,
+      PillsNewWorkspaceComposerBody,
     } = createControllerComponents(origJsx, origJsxs);
 
     let lastPreDiscoveredNewTabSig = "";
@@ -1029,6 +1169,64 @@ export function installComposerPillController(): (() => void) | null {
           ) {
             return origJsx(
               PillsNewTabArchivedGroupController,
+              { __pillsOrigType: type, __pillsOrigProps: props },
+              resolvedKey,
+            );
+          }
+
+          // 1f. Place standalone draft pills side-by-side in one horizontal row on the New workspace screen.
+          if (isNewWorkspaceComposerDockProps(props)) {
+            const dockChildren = props.children as unknown[];
+            const slotNode = dockChildren[1];
+            if (isValidElement(slotNode) && !patchedNewWorkspaceDocks.has(slotNode)) {
+              if (isWorkspaceCreateComposerElement(slotNode)) {
+                const wrapped = origJsx(
+                  PillsNewWorkspaceComposerSlot,
+                  { children: slotNode },
+                  "pills-new-workspace-slot",
+                ) as ReactElement;
+                patchedNewWorkspaceDocks.add(wrapped);
+                return orig(type, { ...props, children: [dockChildren[0], wrapped] }, key);
+              }
+              if (slotNode.type === Fragment) {
+                const fragProps = asRecord(slotNode.props);
+                const fragChildren = Array.isArray(fragProps?.children) ? fragProps.children : null;
+                if (fragChildren && isWorkspaceCreateComposerElement(fragChildren[0])) {
+                  const wrappedComposer = origJsx(
+                    PillsNewWorkspaceComposerSlot,
+                    { children: fragChildren[0] },
+                    "pills-new-workspace-slot",
+                  ) as ReactElement;
+                  const patchedFrag = cloneElement(
+                    slotNode,
+                    undefined,
+                    wrappedComposer,
+                    ...fragChildren.slice(1),
+                  );
+                  patchedNewWorkspaceDocks.add(patchedFrag);
+                  return orig(type, { ...props, children: [dockChildren[0], patchedFrag] }, key);
+                }
+              }
+            }
+          }
+
+          if (
+            type !== PillsNewWorkspacePillRowItem &&
+            isStandaloneDraftPillOuterRowProps(props)
+          ) {
+            return origJsx(
+              PillsNewWorkspacePillRowItem,
+              { __pillsOrigType: type, __pillsOrigProps: props },
+              resolvedKey,
+            );
+          }
+
+          if (
+            type !== PillsNewWorkspaceComposerBody &&
+            isNewWorkspaceComposerOuterViewProps(props)
+          ) {
+            return origJsx(
+              PillsNewWorkspaceComposerBody,
               { __pillsOrigType: type, __pillsOrigProps: props },
               resolvedKey,
             );

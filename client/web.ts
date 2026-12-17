@@ -20,10 +20,12 @@ interface ElementLike {
   tagName?: string;
   textContent?: string | null;
   style?: StyleLike;
+  parentElement?: ElementLike | null;
   children: ArrayLike<ElementLike>;
   getAttribute(name: string): string | null;
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
+  closest?(selector: string): ElementLike | null;
   querySelector(selector: string): ElementLike | null;
   querySelectorAll(selector: string): ArrayLike<ElementLike>;
 }
@@ -52,6 +54,7 @@ const BUILTIN_TESTID_MAP: Readonly<Record<string, string>> = {
 
 const HIDDEN_ATTR = "data-paseo-pills-hidden";
 const ORDERED_ATTR = "data-paseo-pills-ordered";
+const NW_LAYOUT_ATTR = "data-paseo-pills-nw";
 
 function declarativeTestIdForPill(pillId: string): string | null {
   if (!pillId.startsWith("plugin:")) return null;
@@ -544,6 +547,145 @@ function applyWebNewTabPanels(
   }
 }
 
+function clearNewWorkspaceOverrides(el: ElementLike): void {
+  if (!el.style || !el.getAttribute(NW_LAYOUT_ATTR)) return;
+  for (const prop of [
+    "display",
+    "flex-direction",
+    "flex-wrap",
+    "align-items",
+    "column-gap",
+    "padding-left",
+    "padding-right",
+    "width",
+    "max-width",
+    "flex-basis",
+  ]) {
+    el.style.removeProperty(prop);
+  }
+  el.removeAttribute(NW_LAYOUT_ATTR);
+}
+
+/**
+ * Fallback for already-mounted New workspace tabs on Desktop/Web (before React remounts ComposerDock):
+ * merges stacked standalone draft pill rows (e.g. MCPsly + SKILLsly) into one horizontal row above the composer.
+ */
+function applyWebNewWorkspacePills(
+  doc: NonNullable<WebGlobals["document"]>,
+  active: boolean,
+): void {
+  const submitBtns = Array.from(doc.querySelectorAll('[data-testid="workspace-create-submit"]'));
+  if (submitBtns.length === 0) return;
+
+  for (const btn of submitBtns) {
+    const reactHost = btn.closest?.('[data-testid="pills-new-workspace-composer-host"]');
+    if (reactHost) {
+      // Safety net if a plugin loaded before Pills captured an unpatched jsx reference for its pill row.
+      for (const child of Array.from(reactHost.children)) {
+        if (child.getAttribute("data-testid") === "pills-nw-pill-item") continue;
+        if (!child.querySelector('[data-testid$="-draft-pill"]')) continue;
+        if (!active) {
+          clearNewWorkspaceOverrides(child);
+          if (child.children[0]) clearNewWorkspaceOverrides(child.children[0]);
+          continue;
+        }
+        if (child.style) {
+          child.style.setProperty("width", "auto", "important");
+          child.style.setProperty("padding-left", "0px", "important");
+          child.style.setProperty("padding-right", "0px", "important");
+          child.style.setProperty("align-items", "flex-start", "important");
+          child.setAttribute(NW_LAYOUT_ATTR, "row");
+        }
+        const inner = child.children[0];
+        if (inner?.style) {
+          inner.style.setProperty("width", "auto", "important");
+          inner.style.setProperty("max-width", "none", "important");
+          inner.setAttribute(NW_LAYOUT_ATTR, "inner");
+        }
+      }
+      continue;
+    }
+    const rail = btn.closest?.('[data-chat-rail-lane="true"]');
+    const composerContainer = rail?.parentElement ?? null;
+    const slotParent = composerContainer?.parentElement ?? null;
+    if (!rail || !composerContainer || !slotParent) continue;
+
+    const siblings = Array.from(slotParent.children);
+    const composerIdx = siblings.indexOf(composerContainer);
+    if (composerIdx <= 0) continue;
+
+    const pillRows: ElementLike[] = [];
+    for (let i = 0; i < composerIdx; i += 1) {
+      const sib = siblings[i]!;
+      if (sib.querySelector('[data-testid$="-draft-pill"]')) {
+        pillRows.push(sib);
+      }
+    }
+    if (pillRows.length === 0) continue;
+
+    const trailingImport = siblings
+      .slice(composerIdx + 1)
+      .find((sib) => Boolean(sib.querySelector('[data-testid="new-workspace-import-session"]')));
+
+    if (!active) {
+      clearNewWorkspaceOverrides(slotParent);
+      clearNewWorkspaceOverrides(composerContainer);
+      clearNewWorkspaceOverrides(rail);
+      if (trailingImport) clearNewWorkspaceOverrides(trailingImport);
+      for (const row of pillRows) {
+        clearNewWorkspaceOverrides(row);
+        if (row.children[0]) clearNewWorkspaceOverrides(row.children[0]);
+      }
+      continue;
+    }
+
+    if (slotParent.style) {
+      slotParent.style.setProperty("display", "flex");
+      slotParent.style.setProperty("flex-direction", "row");
+      slotParent.style.setProperty("flex-wrap", "wrap");
+      slotParent.style.setProperty("align-items", "center");
+      slotParent.style.setProperty("column-gap", "6px");
+      slotParent.style.setProperty("padding-left", "16px");
+      slotParent.style.setProperty("padding-right", "16px");
+      slotParent.setAttribute(NW_LAYOUT_ATTR, "host");
+    }
+
+    for (const row of pillRows) {
+      if (row.style) {
+        row.style.setProperty("width", "auto", "important");
+        row.style.setProperty("padding-left", "0px", "important");
+        row.style.setProperty("padding-right", "0px", "important");
+        row.style.setProperty("align-items", "flex-start", "important");
+        row.setAttribute(NW_LAYOUT_ATTR, "row");
+      }
+      const inner = row.children[0];
+      if (inner?.style) {
+        inner.style.setProperty("width", "auto", "important");
+        inner.style.setProperty("max-width", "none", "important");
+        inner.setAttribute(NW_LAYOUT_ATTR, "inner");
+      }
+    }
+
+    if (composerContainer.style) {
+      composerContainer.style.setProperty("flex-basis", "100%", "important");
+      composerContainer.style.setProperty("width", "100%", "important");
+      composerContainer.setAttribute(NW_LAYOUT_ATTR, "composer");
+    }
+    if (rail.style) {
+      rail.style.setProperty("padding-left", "0px", "important");
+      rail.style.setProperty("padding-right", "0px", "important");
+      rail.setAttribute(NW_LAYOUT_ATTR, "rail");
+    }
+    if (trailingImport?.style) {
+      trailingImport.style.setProperty("flex-basis", "100%", "important");
+      trailingImport.style.setProperty("width", "100%", "important");
+      trailingImport.style.setProperty("padding-left", "0px", "important");
+      trailingImport.style.setProperty("padding-right", "0px", "important");
+      trailingImport.setAttribute(NW_LAYOUT_ATTR, "import");
+    }
+  }
+}
+
 /**
  * Applies visibility and CSS flexbox order immediately across every rendered ComposerTrackBar
  * on Desktop and Web (including already-open and background tabs) with zero reloads.
@@ -574,6 +716,7 @@ export function installWebPillSync(store: PillsStore): () => void {
     try {
       applyWebNewTabMenus(doc, snap.active, snap.config.newTabMenu, store);
       applyWebNewTabPanels(doc, snap.active, snap.config.newTabMenu, store);
+      applyWebNewWorkspacePills(doc, snap.active);
 
       if (scrollers.length > 0) {
         const tables = buildLookupTables(snap.config);
@@ -670,6 +813,10 @@ export function installWebPillSync(store: PillsStore): () => void {
     const managed = Array.from(doc.querySelectorAll(`[${HIDDEN_ATTR}="1"], [${ORDERED_ATTR}="1"]`));
     for (const el of managed) {
       clearElementOverrides(el);
+    }
+    const nwManaged = Array.from(doc.querySelectorAll(`[${NW_LAYOUT_ATTR}]`));
+    for (const el of nwManaged) {
+      clearNewWorkspaceOverrides(el);
     }
   };
 }

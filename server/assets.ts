@@ -84,7 +84,7 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
       iconUri: null,
       media: [],
       overview: "",
-      version: "1.2.2",
+      version: "1.2.3",
       description: DEFAULT_DESCRIPTION,
     };
   }
@@ -146,7 +146,7 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
     iconUri,
     media,
     overview,
-    version: pkg.version ?? "1.2.2",
+    version: pkg.version ?? "1.2.3",
     description: manifest.description ?? pkg.description ?? DEFAULT_DESCRIPTION,
   };
   return cachedAssets;
